@@ -1623,3 +1623,63 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* Everyday check-in controls */
+.sign-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 1rem;
+}
+.sign-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.sign-card-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.sign-card-facts {
+  display: grid;
+  gap: .55rem;
+  margin: 0;
+}
+.sign-card-facts div {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: .5rem;
+}
+.sign-card-facts dt {
+  opacity: .78;
+}
+.sign-card-facts dd, .sign-card-error {
+  margin: 0;
+}
+.sign-card-facts a {
+  text-decoration: underline;
+}
+.sign-card-error {
+  color: var(--semantic-crimson);
+}
+.sign-card-actions {
+  margin-top: auto;
+}
+
+/* Account settings */
+.account-disclosure > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.account-disclosure > summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 5px;
+}
+.account-disclosure-body {
+  margin-top: 1rem;
+}
+#game-benefits {
+  scroll-margin-top: 1rem;
+}

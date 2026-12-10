@@ -1,8 +1,8 @@
 import { Fault, fault, id, iso, maskPhone } from './core.js';
-import type { Api, Device } from './core.js';
+import type { Api, Credentials, Device } from './core.js';
 import { Accounts } from './accounts.js';
 import { NeedCaptcha } from './upstream.js';
-import type { CaptchaSpec, LoginToken, Upstream } from './upstream.js';
+import type { CaptchaSpec, LoginToken, SmsLoginMode, Upstream } from './upstream.js';
 
 type ChallengeRecord = { view: Api['Challenge']; spec: CaptchaSpec; resume: (proof: string) => Promise<void>; active: () => boolean; onRenew: (challengeId: string, ready?: boolean) => void; onExpire: () => void; busy: boolean };
 export class Challenges {
@@ -40,16 +40,24 @@ export class Challenges {
     }
   }
 }
-type FlowRecord = { view: Api['LoginFlow']; phone: string; device: Device; actionType?: string; code?: string; token?: LoginToken; checkpoint: 'sms' | 'login' | 'exchange'; busy: boolean; tries: number };
+type FlowRecord = { view: Api['LoginFlow']; phone: string; device: Device; mode: SmsLoginMode; actionType?: string; code?: string; token?: LoginToken; checkpoint: 'sms' | 'login' | 'exchange'; busy: boolean; tries: number };
+const isWebSession = (token: LoginToken): token is Credentials => 'source' in token;
 const terminal = new Set(['completed', 'failed', 'canceled', 'expired']);
+const upstreamStages = {
+  sms: '发送短信',
+  login: '校验短信并登录',
+  exchange: '获取签到凭据',
+  games: '验证游戏福利凭据',
+  missions: '读取社区签到状态'
+} as const;
 export class Logins {
   private flows = new Map<string, FlowRecord>();
-  constructor(private accounts: Accounts, private upstream: Upstream, readonly challenges: Challenges) {}
+  constructor(private accounts: Accounts, private upstream: Upstream, readonly challenges: Challenges, private verifyGameSession: (credentials: Credentials, device: Device) => Promise<unknown>) {}
   create(input: Api['CreateFlowRequest']) {
     if (input.targetAccountId) this.accounts.requireIdle(input.targetAccountId);
     this.expire(); if (this.flows.size >= 100) throw new Fault(429, 'RATE_LIMITED', '登录流程过多，请关闭旧流程', true);
     const now = iso(), view: Api['LoginFlow'] = { id: id(), state: 'created', phoneMasked: maskPhone(input.phone), targetAccountId: input.targetAccountId ?? null, accountId: null, expiresAt: iso(Date.now() + 600000), resendAfter: null, nextAction: 'send_sms', challengeId: null, lastError: null, createdAt: now, updatedAt: now };
-    this.flows.set(view.id, { view, phone: input.phone, device: { id: id() }, checkpoint: 'sms', busy: false, tries: 0 }); return view;
+    this.flows.set(view.id, { view, phone: input.phone, device: { id: id() }, mode: input.mode ?? 'web', checkpoint: 'sms', busy: false, tries: 0 }); return view;
   }
   private record(flowId: string) { const r = this.flows.get(flowId); if (!r || Date.parse(r.view.expiresAt) <= Date.now()) throw new Fault(410, 'FLOW_EXPIRED', '登录流程已过期，请重新开始'); return r; }
   get(flowId: string) { return this.record(flowId).view; }
@@ -70,19 +78,45 @@ export class Logins {
   }
   private async process(r: FlowRecord, proof?: string) {
     this.ensureActive(r); if (r.busy) throw new Fault(409, 'FLOW_STATE_CONFLICT', '登录请求处理中'); r.busy = true;
+    let stage: keyof typeof upstreamStages = r.checkpoint;
     try {
       r.view.lastError = null;
       if (r.checkpoint === 'sms') {
-        const sms = await this.upstream.sendSms(r.phone, r.device, proof); this.ensureActive(r);
+        const sms = await this.upstream.sendSms(r.phone, r.device, proof, r.mode); this.ensureActive(r);
         r.actionType = sms.actionType; r.view.resendAfter = iso(Date.now() + sms.countdown * 1000); r.view.state = 'awaiting_sms_code'; r.view.nextAction = 'submit_code'; r.view.challengeId = null; return;
       }
       if (r.checkpoint === 'login') {
-        r.token = await this.upstream.login(r.phone, r.code!, r.actionType!, r.device, proof); this.ensureActive(r); r.code = undefined; r.checkpoint = 'exchange'; proof = undefined;
+        r.token = await this.upstream.login(r.phone, r.code!, r.actionType!, r.device, proof, r.mode); this.ensureActive(r); r.code = undefined; r.checkpoint = 'exchange'; proof = undefined;
       }
       r.view.state = 'exchanging'; r.view.nextAction = 'poll';
-      const credentials = await this.upstream.exchange(r.token!, r.device, proof); this.ensureActive(r);
-      const state = await this.upstream.missions(credentials, r.device); this.ensureActive(r);
-      const a = this.accounts.bind(r.phone, r.device, credentials, r.view.targetAccountId ?? undefined); this.accounts.cache(a.id, state);
+      stage = 'exchange';
+      const token = r.token!;
+      const target = r.view.targetAccountId ?? undefined;
+      const existing = target && r.mode === 'community' ? this.accounts.private(target) : undefined;
+      if (r.mode === 'community' && (!token.stoken || isWebSession(token))) throw new Fault(502, 'UPSTREAM_ERROR', '官方未签发可用的米游币打卡凭据');
+      const usingExistingWebSession = !!existing?.credentials.source;
+      if (usingExistingWebSession && (existing.credentials.aid !== token.aid || (existing.credentials.mid && existing.credentials.mid !== token.mid))) {
+        throw new Fault(409, 'ACCOUNT_IDENTITY_MISMATCH', '打卡授权账号与面板账号不一致');
+      }
+      const credentials = usingExistingWebSession ? existing.credentials : isWebSession(token) ? token : await this.upstream.exchange(token, r.device, proof);
+      this.ensureActive(r);
+      let state;
+      if (!isWebSession(token)) {
+        stage = 'missions';
+        state = await this.upstream.missions(credentials, usingExistingWebSession ? existing.device : r.device);
+      }
+      if (isWebSession(token) || (r.mode === 'community' && !usingExistingWebSession)) {
+        stage = 'games';
+        try { await this.verifyGameSession(credentials, r.device); }
+        catch (error) {
+          if (error instanceof NeedCaptcha) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '请先在米游社 App 完成账号验证，再回面板登录');
+          throw error;
+        }
+      }
+      this.ensureActive(r);
+      const a = usingExistingWebSession ? this.accounts.bindCommunityGrant(target!, r.phone, r.device, token)
+        : this.accounts.bind(r.phone, r.device, credentials, target, r.mode === 'community');
+      if (state) this.accounts.cache(a.id, state);
       r.view.state = 'completed'; r.view.accountId = a.id; r.view.nextAction = 'none'; r.view.challengeId = null; r.token = undefined; r.phone = '';
     } catch (e) {
       if (e instanceof NeedCaptcha) {
@@ -90,7 +124,12 @@ export class Logins {
           p => this.process(r, p), () => r.view.state === 'awaiting_captcha', (challengeId, ready) => { r.view.challengeId = challengeId; r.view.nextAction = ready ? 'solve_challenge' : 'renew_challenge'; }, () => { r.view.state = 'expired'; r.view.nextAction = 'restart'; r.code = undefined; r.token = undefined; }, Date.parse(r.view.expiresAt));
         r.view.state = 'awaiting_captcha'; r.view.challengeId = c.id; r.view.nextAction = 'solve_challenge'; return;
       }
-      const f = fault(e); r.view.lastError = f.view();
+      const original = fault(e);
+      const retcode = original.details?.upstreamRetcode;
+      const f = original.code === 'UPSTREAM_ERROR' && retcode !== undefined
+        ? new Fault(original.status, original.code, `米游社在「${upstreamStages[stage]}」时返回错误（${retcode}）。${r.mode === 'community' && stage === 'exchange' && [-464, -5300, 1002].includes(retcode) ? '官方未签发可用的打卡凭据，请稍后重试授权。' : original.message}`, original.retryable, original.details)
+        : original;
+      r.view.lastError = f.view();
       if (f.code === 'SMS_CODE_INVALID') { r.code = undefined; r.view.state = 'awaiting_sms_code'; r.view.nextAction = 'submit_code'; }
       else if (f.code === 'CHALLENGE_FAILED' && r.view.challengeId) { r.view.state = 'awaiting_captcha'; r.view.nextAction = 'renew_challenge'; }
       else if (f.code === 'RATE_LIMITED' && r.checkpoint === 'sms') { r.view.state = 'created'; r.view.nextAction = 'send_sms'; r.view.resendAfter = iso(Date.now() + (f.details?.retryAfterSeconds ?? 60) * 1000); }

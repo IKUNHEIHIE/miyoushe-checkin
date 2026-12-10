@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
-  Users,
   Activity,
   Settings,
-  PlusCircle,
   LogOut,
   ShieldAlert,
   Menu,
@@ -20,14 +18,12 @@ import { useApp } from '../context/AppContext';
 
 export const Layout: React.FC = () => {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const {
     session,
     setSessionData,
-    capabilities,
-    contractVersion,
     toasts,
     dismissToast,
-    openAddAccount,
     openRecoverFlow,
     savedRecoverableFlowId,
     setSavedRecoverableFlowId,
@@ -62,7 +58,6 @@ export const Layout: React.FC = () => {
           </div>
           <div className="brand-text">
             <span className="brand-title">米游社签到面板</span>
-            <span className="brand-subtitle">Self-Hosted Console v0.2.0</span>
           </div>
           <button
             type="button"
@@ -74,36 +69,14 @@ export const Layout: React.FC = () => {
           </button>
         </div>
 
-        <div className="sidebar-action-wrap">
-          <button
-            type="button"
-            className="btn btn-primary btn-full"
-            onClick={() => {
-              setMobileMenuOpen(false);
-              openAddAccount();
-            }}
-          >
-            <PlusCircle size={16} /> 添加米游社账号
-          </button>
-        </div>
-
         <nav className="sidebar-nav" aria-label="主导航">
           <NavLink
             to="/"
-            end
-            className={({ isActive }) => `nav-item ${isActive ? 'nav-item-active' : ''}`}
+            className={({ isActive }) => `nav-item ${isActive || pathname === '/accounts' || pathname.startsWith('/accounts/') ? 'nav-item-active' : ''}`}
             onClick={() => setMobileMenuOpen(false)}
           >
             <LayoutDashboard size={18} />
-            <span>概览控制台</span>
-          </NavLink>
-          <NavLink
-            to="/accounts"
-            className={({ isActive }) => `nav-item ${isActive ? 'nav-item-active' : ''}`}
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            <Users size={18} />
-            <span>多账号管理</span>
+            <span>签到</span>
           </NavLink>
           <NavLink
             to="/runs"
@@ -111,7 +84,7 @@ export const Layout: React.FC = () => {
             onClick={() => setMobileMenuOpen(false)}
           >
             <Activity size={18} />
-            <span>执行记录与日志</span>
+            <span>签到记录</span>
           </NavLink>
           <NavLink
             to="/settings"
@@ -119,34 +92,9 @@ export const Layout: React.FC = () => {
             onClick={() => setMobileMenuOpen(false)}
           >
             <Settings size={18} />
-            <span>系统与通知设置</span>
+            <span>设置</span>
           </NavLink>
         </nav>
-
-        <div className="sidebar-capability-card">
-          <div className="cap-header">实例能力边界 (v{capabilities?.contractVersion ?? contractVersion ?? '…'})</div>
-          <ul className="cap-list">
-            <li>
-              <span>根凭据长期续期：</span>
-              <strong>{capabilities?.rootCredentialRenewal ? '支持' : '不支持（不承诺永不掉号）'}</strong>
-            </li>
-            <li>
-              <span>支持验证码：</span>
-              <strong className="mono">
-                {capabilities?.captchaVersions.join(', ').toUpperCase() || 'GT4'}
-              </strong>
-            </li>
-            <li>
-              <span>已实测社区：</span>
-              <strong>
-                {capabilities?.communities
-                  .filter((c) => c.executable)
-                  .map((c) => c.name)
-                  .join('、') || '原神'}
-              </strong>
-            </li>
-          </ul>
-        </div>
 
         {session && (
           <div className="sidebar-footer">
@@ -154,7 +102,7 @@ export const Layout: React.FC = () => {
               <div className="admin-avatar">{session.admin.username.slice(0, 1).toUpperCase()}</div>
               <div className="admin-meta">
                 <span className="admin-name">{session.admin.username}</span>
-                <span className="admin-role">单实例管理员</span>
+                <span className="admin-role">管理员</span>
               </div>
             </div>
             <button
@@ -211,9 +159,7 @@ export const Layout: React.FC = () => {
             <div className="strip-content">
               <Smartphone size={18} />
               <span>
-                检测到当前浏览器标签存在未结束的短信登录流程 (
-                <code className="mono">{savedRecoverableFlowId.slice(0, 8)}...</code>
-                )，关闭弹窗未自动取消。
+                有一个账号还没完成短信登录。
               </span>
             </div>
             <div className="button-row">
@@ -222,7 +168,7 @@ export const Layout: React.FC = () => {
                 className="btn btn-primary btn-sm"
                 onClick={() => openRecoverFlow(savedRecoverableFlowId)}
               >
-                恢复登录流程
+                继续登录
               </button>
               <button
                 type="button"

@@ -269,7 +269,7 @@ export const RunsPage: React.FC = () => {
             <span className="badge badge-cobalt">执行审计与步骤追踪</span>
             <span className="badge badge-slate">运行中 2s/5s 自适应轮询 · 离开页面不取消后台任务</span>
           </div>
-          <h1 className="page-title">执行记录与脱敏日志</h1>
+          <h1 className="page-title">签到记录</h1>
           <p className="page-subtitle">
             核对每一次手动或定时签到的步骤结果、确认到账收益与脱敏事件日志。
           </p>

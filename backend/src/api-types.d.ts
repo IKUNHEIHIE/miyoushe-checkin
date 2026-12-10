@@ -55,7 +55,7 @@ export interface paths {
         put?: never;
         /**
          * 首次初始化管理员
-         * @description 仅未初始化时接受；token 来自部署环境，不写入前端构建产物。已初始化返回409 ALREADY_INITIALIZED；初始化不自动登录。
+         * @description 仅未初始化且请求来源受允许时接受。已初始化返回409 ALREADY_INITIALIZED；初始化不自动登录。
          */
         post: operations["initializeAdmin"];
         delete?: never;
@@ -210,6 +210,40 @@ export interface paths {
          * @description version 必须匹配；不允许修改 aid 或直接设置凭据。不可执行能力返回422 CAPABILITY_UNAVAILABLE。
          */
         patch: operations["updateAccount"];
+        trace?: never;
+    };
+    "/qr-logins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 用米游社 App 扫码登录 */
+        post: operations["createQrLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qr-logins/{flowId}/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 检查扫码状态并完成绑定 */
+        post: operations["pollQrLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/login-flows": {
@@ -722,7 +756,7 @@ export interface components {
         };
         Error: {
             /** @enum {string} */
-            code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "FORBIDDEN" | "CSRF_INVALID" | "SETUP_REQUIRED" | "SETUP_TOKEN_INVALID" | "ALREADY_INITIALIZED" | "AUTH_INVALID" | "RATE_LIMITED" | "NOT_FOUND" | "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ACCOUNT_EXISTS" | "ACCOUNT_IDENTITY_MISMATCH" | "ACCOUNT_BUSY" | "ACCOUNT_DISABLED" | "ACCOUNT_REAUTH_REQUIRED" | "FLOW_EXPIRED" | "FLOW_STATE_CONFLICT" | "SMS_CODE_INVALID" | "CHALLENGE_REQUIRED" | "CHALLENGE_FAILED" | "CHALLENGE_EXPIRED" | "CHALLENGE_UNSUPPORTED" | "CAPABILITY_UNAVAILABLE" | "RUN_STATE_CONFLICT" | "UPSTREAM_TIMEOUT" | "UPSTREAM_ERROR" | "UPSTREAM_OUTCOME_UNKNOWN" | "NOTIFICATION_NOT_CONFIGURED" | "INTERNAL_ERROR";
+            code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "FORBIDDEN" | "CSRF_INVALID" | "SETUP_REQUIRED" | "ALREADY_INITIALIZED" | "AUTH_INVALID" | "RATE_LIMITED" | "NOT_FOUND" | "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ACCOUNT_EXISTS" | "ACCOUNT_IDENTITY_MISMATCH" | "ACCOUNT_BUSY" | "ACCOUNT_DISABLED" | "ACCOUNT_REAUTH_REQUIRED" | "FLOW_EXPIRED" | "FLOW_STATE_CONFLICT" | "SMS_CODE_INVALID" | "CHALLENGE_REQUIRED" | "CHALLENGE_FAILED" | "CHALLENGE_EXPIRED" | "CHALLENGE_UNSUPPORTED" | "CAPABILITY_UNAVAILABLE" | "RUN_STATE_CONFLICT" | "UPSTREAM_TIMEOUT" | "UPSTREAM_ERROR" | "UPSTREAM_OUTCOME_UNKNOWN" | "NOTIFICATION_NOT_CONFIGURED" | "INTERNAL_ERROR";
             message: string;
             retryable: boolean;
             details?: components["schemas"]["ErrorDetails"];
@@ -780,7 +814,7 @@ export interface components {
             /** Format: date-time */
             rootExpiresAt: string | null;
             /** @enum {string} */
-            expirySource: "cookie_max_age" | "unknown";
+            expirySource: "cookie_max_age" | "exchange_expires_in" | "unknown";
         };
         /** @enum {string} */
         TaskKind: "community_sign" | "claim_rewards" | "browse_posts" | "like_posts" | "share_posts" | "game_sign";
@@ -798,6 +832,8 @@ export interface components {
             communityIds: number[];
             taskKinds: components["schemas"]["TaskKind"][];
             autoRefresh: boolean;
+            /** @description 当前是否持有可用于提交社区签到的授权。任务记录可能在完成打卡后才出现。 */
+            communitySignSupported?: boolean;
             credential: components["schemas"]["Credential"];
             version: number;
             /** Format: date-time */
@@ -864,6 +900,22 @@ export interface components {
         };
         /** @enum {string} */
         FlowState: "created" | "awaiting_captcha" | "awaiting_sms_code" | "exchanging" | "completed" | "failed" | "canceled" | "expired";
+        QrLogin: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            state: "waiting" | "scanned" | "expired" | "completed";
+            url: string | null;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            accountId: string | null;
+        };
+        QrLoginResponse: {
+            data: components["schemas"]["QrLogin"];
+            /** Format: uuid */
+            requestId: string;
+        };
         LoginFlow: {
             /** Format: uuid */
             id: string;
@@ -883,7 +935,7 @@ export interface components {
             challengeId: string | null;
             lastError: {
                 /** @enum {string} */
-                code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "FORBIDDEN" | "CSRF_INVALID" | "SETUP_REQUIRED" | "SETUP_TOKEN_INVALID" | "ALREADY_INITIALIZED" | "AUTH_INVALID" | "RATE_LIMITED" | "NOT_FOUND" | "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ACCOUNT_EXISTS" | "ACCOUNT_IDENTITY_MISMATCH" | "ACCOUNT_BUSY" | "ACCOUNT_DISABLED" | "ACCOUNT_REAUTH_REQUIRED" | "FLOW_EXPIRED" | "FLOW_STATE_CONFLICT" | "SMS_CODE_INVALID" | "CHALLENGE_REQUIRED" | "CHALLENGE_FAILED" | "CHALLENGE_EXPIRED" | "CHALLENGE_UNSUPPORTED" | "CAPABILITY_UNAVAILABLE" | "RUN_STATE_CONFLICT" | "UPSTREAM_TIMEOUT" | "UPSTREAM_ERROR" | "UPSTREAM_OUTCOME_UNKNOWN" | "NOTIFICATION_NOT_CONFIGURED" | "INTERNAL_ERROR";
+                code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "FORBIDDEN" | "CSRF_INVALID" | "SETUP_REQUIRED" | "ALREADY_INITIALIZED" | "AUTH_INVALID" | "RATE_LIMITED" | "NOT_FOUND" | "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ACCOUNT_EXISTS" | "ACCOUNT_IDENTITY_MISMATCH" | "ACCOUNT_BUSY" | "ACCOUNT_DISABLED" | "ACCOUNT_REAUTH_REQUIRED" | "FLOW_EXPIRED" | "FLOW_STATE_CONFLICT" | "SMS_CODE_INVALID" | "CHALLENGE_REQUIRED" | "CHALLENGE_FAILED" | "CHALLENGE_EXPIRED" | "CHALLENGE_UNSUPPORTED" | "CAPABILITY_UNAVAILABLE" | "RUN_STATE_CONFLICT" | "UPSTREAM_TIMEOUT" | "UPSTREAM_ERROR" | "UPSTREAM_OUTCOME_UNKNOWN" | "NOTIFICATION_NOT_CONFIGURED" | "INTERNAL_ERROR";
                 message: string;
                 retryable: boolean;
                 details?: components["schemas"]["ErrorDetails"];
@@ -897,6 +949,11 @@ export interface components {
             phone: string;
             /** @enum {string} */
             countryCode: "+86";
+            /**
+             * @description 省略时使用网页登录以兼容旧客户端。community 使用一次短信验证获取社区打卡和游戏福利凭据。
+             * @enum {string}
+             */
+            mode?: "web" | "community";
             /** Format: uuid */
             targetAccountId?: string;
         };
@@ -990,7 +1047,7 @@ export interface components {
             account: components["schemas"]["Account"];
             error: {
                 /** @enum {string} */
-                code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "FORBIDDEN" | "CSRF_INVALID" | "SETUP_REQUIRED" | "SETUP_TOKEN_INVALID" | "ALREADY_INITIALIZED" | "AUTH_INVALID" | "RATE_LIMITED" | "NOT_FOUND" | "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ACCOUNT_EXISTS" | "ACCOUNT_IDENTITY_MISMATCH" | "ACCOUNT_BUSY" | "ACCOUNT_DISABLED" | "ACCOUNT_REAUTH_REQUIRED" | "FLOW_EXPIRED" | "FLOW_STATE_CONFLICT" | "SMS_CODE_INVALID" | "CHALLENGE_REQUIRED" | "CHALLENGE_FAILED" | "CHALLENGE_EXPIRED" | "CHALLENGE_UNSUPPORTED" | "CAPABILITY_UNAVAILABLE" | "RUN_STATE_CONFLICT" | "UPSTREAM_TIMEOUT" | "UPSTREAM_ERROR" | "UPSTREAM_OUTCOME_UNKNOWN" | "NOTIFICATION_NOT_CONFIGURED" | "INTERNAL_ERROR";
+                code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "FORBIDDEN" | "CSRF_INVALID" | "SETUP_REQUIRED" | "ALREADY_INITIALIZED" | "AUTH_INVALID" | "RATE_LIMITED" | "NOT_FOUND" | "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ACCOUNT_EXISTS" | "ACCOUNT_IDENTITY_MISMATCH" | "ACCOUNT_BUSY" | "ACCOUNT_DISABLED" | "ACCOUNT_REAUTH_REQUIRED" | "FLOW_EXPIRED" | "FLOW_STATE_CONFLICT" | "SMS_CODE_INVALID" | "CHALLENGE_REQUIRED" | "CHALLENGE_FAILED" | "CHALLENGE_EXPIRED" | "CHALLENGE_UNSUPPORTED" | "CAPABILITY_UNAVAILABLE" | "RUN_STATE_CONFLICT" | "UPSTREAM_TIMEOUT" | "UPSTREAM_ERROR" | "UPSTREAM_OUTCOME_UNKNOWN" | "NOTIFICATION_NOT_CONFIGURED" | "INTERNAL_ERROR";
                 message: string;
                 retryable: boolean;
                 details?: components["schemas"]["ErrorDetails"];
@@ -1109,7 +1166,7 @@ export interface components {
             finishedAt: string | null;
             error: {
                 /** @enum {string} */
-                code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "FORBIDDEN" | "CSRF_INVALID" | "SETUP_REQUIRED" | "SETUP_TOKEN_INVALID" | "ALREADY_INITIALIZED" | "AUTH_INVALID" | "RATE_LIMITED" | "NOT_FOUND" | "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ACCOUNT_EXISTS" | "ACCOUNT_IDENTITY_MISMATCH" | "ACCOUNT_BUSY" | "ACCOUNT_DISABLED" | "ACCOUNT_REAUTH_REQUIRED" | "FLOW_EXPIRED" | "FLOW_STATE_CONFLICT" | "SMS_CODE_INVALID" | "CHALLENGE_REQUIRED" | "CHALLENGE_FAILED" | "CHALLENGE_EXPIRED" | "CHALLENGE_UNSUPPORTED" | "CAPABILITY_UNAVAILABLE" | "RUN_STATE_CONFLICT" | "UPSTREAM_TIMEOUT" | "UPSTREAM_ERROR" | "UPSTREAM_OUTCOME_UNKNOWN" | "NOTIFICATION_NOT_CONFIGURED" | "INTERNAL_ERROR";
+                code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "FORBIDDEN" | "CSRF_INVALID" | "SETUP_REQUIRED" | "ALREADY_INITIALIZED" | "AUTH_INVALID" | "RATE_LIMITED" | "NOT_FOUND" | "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ACCOUNT_EXISTS" | "ACCOUNT_IDENTITY_MISMATCH" | "ACCOUNT_BUSY" | "ACCOUNT_DISABLED" | "ACCOUNT_REAUTH_REQUIRED" | "FLOW_EXPIRED" | "FLOW_STATE_CONFLICT" | "SMS_CODE_INVALID" | "CHALLENGE_REQUIRED" | "CHALLENGE_FAILED" | "CHALLENGE_EXPIRED" | "CHALLENGE_UNSUPPORTED" | "CAPABILITY_UNAVAILABLE" | "RUN_STATE_CONFLICT" | "UPSTREAM_TIMEOUT" | "UPSTREAM_ERROR" | "UPSTREAM_OUTCOME_UNKNOWN" | "NOTIFICATION_NOT_CONFIGURED" | "INTERNAL_ERROR";
                 message: string;
                 retryable: boolean;
                 details?: components["schemas"]["ErrorDetails"];
@@ -1195,7 +1252,7 @@ export interface components {
             state: "queued" | "sending" | "succeeded" | "failed";
             error: {
                 /** @enum {string} */
-                code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "FORBIDDEN" | "CSRF_INVALID" | "SETUP_REQUIRED" | "SETUP_TOKEN_INVALID" | "ALREADY_INITIALIZED" | "AUTH_INVALID" | "RATE_LIMITED" | "NOT_FOUND" | "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ACCOUNT_EXISTS" | "ACCOUNT_IDENTITY_MISMATCH" | "ACCOUNT_BUSY" | "ACCOUNT_DISABLED" | "ACCOUNT_REAUTH_REQUIRED" | "FLOW_EXPIRED" | "FLOW_STATE_CONFLICT" | "SMS_CODE_INVALID" | "CHALLENGE_REQUIRED" | "CHALLENGE_FAILED" | "CHALLENGE_EXPIRED" | "CHALLENGE_UNSUPPORTED" | "CAPABILITY_UNAVAILABLE" | "RUN_STATE_CONFLICT" | "UPSTREAM_TIMEOUT" | "UPSTREAM_ERROR" | "UPSTREAM_OUTCOME_UNKNOWN" | "NOTIFICATION_NOT_CONFIGURED" | "INTERNAL_ERROR";
+                code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "FORBIDDEN" | "CSRF_INVALID" | "SETUP_REQUIRED" | "ALREADY_INITIALIZED" | "AUTH_INVALID" | "RATE_LIMITED" | "NOT_FOUND" | "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ACCOUNT_EXISTS" | "ACCOUNT_IDENTITY_MISMATCH" | "ACCOUNT_BUSY" | "ACCOUNT_DISABLED" | "ACCOUNT_REAUTH_REQUIRED" | "FLOW_EXPIRED" | "FLOW_STATE_CONFLICT" | "SMS_CODE_INVALID" | "CHALLENGE_REQUIRED" | "CHALLENGE_FAILED" | "CHALLENGE_EXPIRED" | "CHALLENGE_UNSUPPORTED" | "CAPABILITY_UNAVAILABLE" | "RUN_STATE_CONFLICT" | "UPSTREAM_TIMEOUT" | "UPSTREAM_ERROR" | "UPSTREAM_OUTCOME_UNKNOWN" | "NOTIFICATION_NOT_CONFIGURED" | "INTERNAL_ERROR";
                 message: string;
                 retryable: boolean;
                 details?: components["schemas"]["ErrorDetails"];
@@ -1450,9 +1507,7 @@ export interface operations {
     initializeAdmin: {
         parameters: {
             query?: never;
-            header: {
-                "X-Setup-Token": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -1786,6 +1841,73 @@ export interface operations {
                 headers: {
                     /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createQrLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    targetAccountId?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 已生成二维码。 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QrLoginResponse"];
+                };
+            };
+            /** @description 扫码请求失败。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pollQrLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已读取扫码状态。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QrLoginResponse"];
+                };
+            };
+            /** @description 扫码请求失败。 */
+            default: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {

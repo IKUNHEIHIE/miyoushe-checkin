@@ -11,10 +11,10 @@ TypeScript / Fastify 5，使用 Node.js 自带的 SQLite、Argon2id 和 AES-256-
 ```powershell
 npm ci
 Copy-Item .env.example .env
-node -e "const c=require('node:crypto'); console.log('DATA_ENCRYPTION_KEY='+c.randomBytes(32).toString('base64'));console.log('BOOTSTRAP_TOKEN='+c.randomBytes(32).toString('base64url'))"
+node -e "const c=require('node:crypto'); console.log('DATA_ENCRYPTION_KEY='+c.randomBytes(32).toString('base64'))"
 ```
 
-将生成的两个值分别填入本机 `.env`，不要提交或发送给前端开发者。填写允许访问的前端 Origin，例如 `http://localhost:5173`；这必须与浏览器实际地址一致。通过前端代理访问后端时，也要允许该前端页面的 Origin。
+将生成的数据加密密钥填入本机 `.env`，不要提交或发送给前端开发者。填写允许访问的前端 Origin，例如 `http://localhost:5173`；这必须与浏览器实际地址一致。通过前端代理访问后端时，也要允许该前端页面的 Origin。
 
 ```powershell
 npm run dev
@@ -22,7 +22,7 @@ npm run dev
 
 默认后端地址 `http://127.0.0.1:3000/api/v1`，健康检查为 `/health`。服务不会自动发送验证码或执行手动签到；新账号每日计划默认关闭。已启用的计划在后台到时执行。
 
-首次打开前端，使用 `.env` 中 BOOTSTRAP_TOKEN 初始化管理员。初始化成功不自动登录。管理员登录后由浏览器保存 HttpOnly Cookie，前端从响应获取CSRF token。真实米游社登录需要用户自行输入手机号、短信验证码并手动完成人机验证，不自动解题。
+首次打开前端，在网页中设置管理员账号和密码。初始化成功不自动登录。管理员登录后由浏览器保存 HttpOnly Cookie，前端从响应获取CSRF token。真实米游社登录需要用户自行输入手机号、短信验证码并手动完成人机验证，不自动解题。
 
 ## 构建与验证
 
@@ -38,7 +38,7 @@ npm start
 
 ## Gemini 联调
 
-- 不需要向 Gemini 提供 DATA_ENCRYPTION_KEY、BOOTSTRAP_TOKEN 或数据库文件。
+- 不需要向 Gemini 提供 DATA_ENCRYPTION_KEY 或数据库文件。
 - 前端 `/api` 开发代理指向 `http://127.0.0.1:3000`；统一请求前缀 `/api/v1`。
 - 所有写请求提供允许的 Origin；已登录的写请求另带 `X-CSRF-Token`。业务POST/DELETE按契约带 UUID 格式的 `Idempotency-Key`。
 - 无请求体动作可以不发送body，也可以发送空对象；不接受额外字段。
@@ -49,7 +49,7 @@ npm start
 
 ## Docker部署
 
-先在 `.env` 设置两个独立高熵值和实际HTTPS前端Origin，然后在 backend 目录执行：
+先在 `.env` 设置数据加密密钥和实际 HTTPS 前端 Origin，然后在 backend 目录执行：
 
 ```powershell
 docker compose up -d --build

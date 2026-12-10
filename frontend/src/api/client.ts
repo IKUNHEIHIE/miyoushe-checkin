@@ -20,6 +20,7 @@ import type {
   Health,
   LoginFlow,
   LoginRequest,
+  QrLogin,
   MissionSnapshot,
   GameRolesSnapshot,
   NotificationSettings,
@@ -107,7 +108,6 @@ interface RequestOptions {
   requiresCsrf?: boolean;
   requiresIdempotency?: boolean;
   idempotencyKey?: string;
-  customHeaders?: Record<string, string>;
 }
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
@@ -125,9 +125,7 @@ function buildQueryString(query?: Record<string, string | number | boolean | und
 }
 
 async function request<T>(opts: RequestOptions): Promise<SuccessEnvelope<T>> {
-  const headers: Record<string, string> = {
-    ...(opts.customHeaders ?? {})
-  };
+  const headers: Record<string, string> = {};
 
   if (opts.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -231,15 +229,12 @@ export const apiClient = {
       path: '/setup/status'
     }),
 
-  initializeAdmin: (setupToken: string, body: SetupRequest) =>
+  initializeAdmin: (body: SetupRequest) =>
     request<Admin>({
       operationId: 'initializeAdmin',
       method: 'POST',
       path: '/setup',
-      body,
-      customHeaders: {
-        'X-Setup-Token': setupToken
-      }
+      body
     }),
 
   loginAdmin: async (body: LoginRequest) => {
@@ -332,6 +327,15 @@ export const apiClient = {
     }),
 
   // Login Flows
+  createQrLogin: (targetAccountId?: string) => request<QrLogin>({
+    operationId: 'createQrLogin', method: 'POST', path: '/qr-logins',
+    body: targetAccountId ? { targetAccountId } : {}, requiresCsrf: true
+  }),
+
+  pollQrLogin: (flowId: string) => request<QrLogin>({
+    operationId: 'pollQrLogin', method: 'POST', path: `/qr-logins/${flowId}/poll`, requiresCsrf: true
+  }),
+
   createLoginFlow: (body: CreateFlowRequest, idempotencyKey?: string) =>
     request<LoginFlow>({
       operationId: 'createLoginFlow',

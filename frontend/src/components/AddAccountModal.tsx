@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
 import { useApp } from '../context/AppContext';
+import { QrLoginPanel } from './QrLoginPanel';
 import { FLOW_STATE_LABELS, type LoginFlow } from '../types/openapi';
 import {
   formatShanghaiDateTime,
@@ -35,11 +36,12 @@ export const AddAccountModal: React.FC = () => {
     triggerAccountsRefresh
   } = useApp();
 
-  const { open, targetAccount, recoverFlowId } = loginModalState;
+  const { open, targetAccount, recoverFlowId, community } = loginModalState;
 
   const [phoneInput, setPhoneInput] = useState<string>('');
   const [smsCodeInput, setSmsCodeInput] = useState<string>('');
   const [flow, setFlow] = useState<LoginFlow | null>(null);
+  const [qrMode, setQrMode] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<{
     code?: string;
@@ -81,7 +83,7 @@ export const AddAccountModal: React.FC = () => {
           title: nextFlow.targetAccountId ? '账号重新登录成功' : '米游社账号绑定成功',
           message: nextFlow.targetAccountId
             ? '目标账号登录凭据已更新。'
-            : '新账号默认关闭每日定时计划，请前往账号详情选择任务并主动开启每日计划。'
+            : '可在签到首页查看并调整自动签到计划。'
         });
       }
 
@@ -120,6 +122,7 @@ export const AddAccountModal: React.FC = () => {
   // Recover flow if recoverFlowId is passed
   useEffect(() => {
     if (!open) return;
+    setQrMode(false);
     setErrorBanner(null);
 
     if (recoverFlowId) {
@@ -185,6 +188,15 @@ export const AddAccountModal: React.FC = () => {
     return () => clearInterval(timer);
   }, [open, flow, syncFlowState, setSavedRecoverableFlowId]);
 
+  const completeQrLogin = useCallback(() => {
+    setFlow(null);
+    setSavedRecoverableFlowId(null);
+    triggerAccountsRefresh();
+    pushToast({ type: 'success', title: '扫码登录成功', message: '现在可以开启游戏福利自动签到。' });
+    closeLoginModal();
+    navigate('/');
+  }, [closeLoginModal, navigate, pushToast, setSavedRecoverableFlowId, triggerAccountsRefresh]);
+
   if (!open) return null;
 
   const resendCooldownSec = Math.max(
@@ -210,6 +222,7 @@ export const AddAccountModal: React.FC = () => {
         {
           phone: trimmedPhone,
           countryCode: '+86',
+          mode: 'community',
           ...(targetAccount ? { targetAccountId: targetAccount.id } : {})
         },
         createKeyRef.current
@@ -219,6 +232,7 @@ export const AddAccountModal: React.FC = () => {
       setSmsCodeInput('');
       sendSmsKeyRef.current = generateIdempotencyKey();
       syncFlowState(res.data, false);
+      if (res.data.state === 'created') await sendSms(res.data);
     } catch (err) {
       if (err instanceof ApiClientError) {
         if (!err.retryable) {
@@ -235,13 +249,12 @@ export const AddAccountModal: React.FC = () => {
     }
   };
 
-  const handleSendSms = async () => {
-    if (!flow || busyAction || resendCooldownSec > 0) return;
+  const sendSms = async (currentFlow: LoginFlow) => {
     setBusyAction('send_sms');
     setErrorBanner(null);
 
     try {
-      const res = await apiClient.sendLoginSms(flow.id, sendSmsKeyRef.current);
+      const res = await apiClient.sendLoginSms(currentFlow.id, sendSmsKeyRef.current);
       // Prepare new key for future resend intent
       sendSmsKeyRef.current = generateIdempotencyKey();
       syncFlowState(res.data, true);
@@ -265,6 +278,11 @@ export const AddAccountModal: React.FC = () => {
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const handleSendSms = async () => {
+    if (!flow || busyAction || resendCooldownSec > 0) return;
+    await sendSms(flow);
   };
 
   const handleSubmitCode = async (e: React.FormEvent) => {
@@ -301,6 +319,14 @@ export const AddAccountModal: React.FC = () => {
         if (err.code === 'FLOW_EXPIRED' || err.status === 410) {
           setSavedRecoverableFlowId(null);
           setFlow((prev) => (prev ? { ...prev, state: 'expired', nextAction: 'restart' } : null));
+        } else if (err.code !== 'SMS_CODE_INVALID') {
+          try {
+            const current = await apiClient.getLoginFlow(flow.id);
+            syncFlowState(current.data, false);
+            if (current.data.state === 'completed') return;
+          } catch {
+            // Keep the original error if the flow cannot be reloaded.
+          }
         }
         setErrorBanner({
           code: err.code,
@@ -360,16 +386,10 @@ export const AddAccountModal: React.FC = () => {
       <div className="modal-card modal-card-md">
         <div className="modal-header">
           <div>
-            <div className="eyebrow-row">
-              <span className="badge badge-cobalt">
-                {targetAccount || flow?.targetAccountId ? '重新登录既有米游社账号' : '绑定新米游社账号'}
-              </span>
-              <span className="badge badge-slate">本实例后端代理 · 不直连上游</span>
-            </div>
             <h2 id="add-account-modal-title" className="modal-title">
-              {targetAccount
+              {community ? '授权米游币打卡' : targetAccount
                 ? `重新登录：${targetAccount.nickname} (${targetAccount.phoneMasked})`
-                : '添加米游社短信登录账号'}
+                : '添加米游社账号'}
             </h2>
           </div>
           <button
@@ -384,26 +404,14 @@ export const AddAccountModal: React.FC = () => {
         </div>
 
         <div className="modal-body">
-          {/* Notice distinguishing panel admin login vs Miyoushe SMS login */}
-          <div className="subtle-info-strip">
-            <span>
-              说明：此处为<strong>米游社通行证短信验证流程</strong>，仅用于获取社区签到凭据；
-              手机号与验证码不会保存在浏览器存储或前端日志中。
-            </span>
-          </div>
-
-          {targetAccount && (
-            <div className="alert-banner alert-info">
-              <KeyRound size={18} />
-              <div>
-                <strong>正在为目标账号更新根凭据 (targetAccountId: {targetAccount.id.slice(0, 8)}...)</strong>
-                <p>
-                  你可以重新输入完整手机号。后端将校验新登录通行证的 <code>aid</code> 必须与原账号 ({targetAccount.uid}) 一致，绝不将其他账号覆盖到该记录。
-                </p>
-              </div>
+          {qrMode ? (
+            <QrLoginPanel targetAccountId={targetAccount?.id ?? flow?.targetAccountId ?? undefined} onComplete={completeQrLogin} />
+          ) : <>
+          {!community && (!flow || flow.state === 'failed' || flow.state === 'expired' || flow.state === 'canceled') && (
+            <div className="button-row mb-4">
+              <button type="button" className="btn btn-primary" disabled={busyAction !== null} onClick={() => setQrMode(true)}>用米游社 App 扫码登录</button>
             </div>
           )}
-
           {errorBanner && (
             <div className="alert-banner alert-danger" role="alert">
               <ShieldAlert size={18} />
@@ -422,6 +430,7 @@ export const AddAccountModal: React.FC = () => {
           {/* STEP 1: Create Login Flow */}
           {!flow && (
             <form onSubmit={(e) => void handleCreateFlow(e)} className="form-stack">
+              <p className="form-hint">{community ? '验证账号绑定的手机号后，米游币打卡会加入此账号的服务器签到计划。' : targetAccount ? '使用账号绑定的手机号重新验证。' : '一次短信验证即可开通米游币打卡和游戏福利签到。服务器每日北京时间 06:00 起执行，可随时在面板暂停。'}</p>
               <div className="form-group">
                 <label htmlFor="mys-phone-input" className="form-label">
                   中国大陆手机号码 (+86)
@@ -445,11 +454,7 @@ export const AddAccountModal: React.FC = () => {
                     required
                   />
                 </div>
-                <span className="form-hint">
-                  第一步仅在本地创建登录流程并记录状态，<strong>不会自动发送短信</strong>。
-                  （模拟提示：输入 <code>13900008888</code> 可测试重复绑定冲突，重登时输入{' '}
-                  <code>13900009999</code> 可测试 aid 不一致拦截）
-                </span>
+
               </div>
 
               <div className="form-actions-row">
@@ -459,7 +464,7 @@ export const AddAccountModal: React.FC = () => {
                   disabled={busyAction !== null || !isValidCnPhone(phoneInput)}
                 >
                   <Smartphone size={16} />
-                  {busyAction === 'create' ? '正在创建登录流程...' : '第一步：创建登录流程'}
+                  {busyAction === 'create' ? '正在准备发送…' : '获取短信验证码'}
                 </button>
               </div>
             </form>
@@ -470,7 +475,6 @@ export const AddAccountModal: React.FC = () => {
             <div className="flow-status-container">
               <div className="flow-progress-header">
                 <div>
-                  <span className="text-xs text-muted mono">Flow ID: {flow.id}</span>
                   <div className="flow-state-headline">
                     <span className={`status-dot status-${flow.state}`} />
                     <strong>{FLOW_STATE_LABELS[flow.state]}</strong>
@@ -488,8 +492,7 @@ export const AddAccountModal: React.FC = () => {
               {flow.state === 'created' && (
                 <div className="stage-box">
                   <p>
-                    登录流程已创建（当前尚未向手机号 <code>{flow.phoneMasked}</code> 发送短信）。
-                    请点击下方按钮请求发送短信验证码；若触发风控将弹出人工验证窗口。
+                    短信尚未发送，可点击下方按钮重试。
                   </p>
                   <button
                     type="button"
@@ -502,7 +505,7 @@ export const AddAccountModal: React.FC = () => {
                       ? '正在请求发送短信...'
                       : resendCooldownSec > 0
                         ? `请等待 ${resendCooldownSec} 秒后再试`
-                        : '获取验证码（发送短信）'}
+                        : '获取短信验证码'}
                   </button>
                 </div>
               )}
@@ -515,8 +518,7 @@ export const AddAccountModal: React.FC = () => {
                     <span>需要手动完成人机验证（短信尚未发送）</span>
                   </div>
                   <p>
-                    注意：当前状态为 <code>awaiting_captcha</code>，<strong>短信尚未发出，也未开始重发倒计时</strong>。
-                    请先手动完成极验验证，验证通过后系统将自动继续短信发送或登录流程。
+                    完成验证后会继续发送短信。
                   </p>
                   <div className="button-row mt-3">
                     {flow.challengeId && (
@@ -572,7 +574,7 @@ export const AddAccountModal: React.FC = () => {
 
                   <div className="form-group">
                     <label htmlFor="mys-sms-code-input" className="form-label">
-                      6 位短信验证码（字符串格式，保留前导零）
+                      6 位短信验证码
                     </label>
                     <input
                       id="mys-sms-code-input"
@@ -635,9 +637,9 @@ export const AddAccountModal: React.FC = () => {
                   <div className="state-box">
                     <RefreshCw className="spin" size={22} />
                     <div>
-                      <strong>正在获取登录凭据 (exchanging)...</strong>
+                      <strong>正在登录…</strong>
                       <p className="text-muted text-sm mt-1">
-                        后端正在安全交换 <code>stoken_v2</code> 与工作 Cookie，正在自动轮询登录进度...
+                        登录完成后即可签到。
                       </p>
                     </div>
                   </div>
@@ -653,37 +655,18 @@ export const AddAccountModal: React.FC = () => {
                       {flow.targetAccountId ? '账号重新登录并更新凭据成功！' : '米游社账号绑定成功！'}
                     </span>
                   </div>
-                  <p className="mt-2">
-                    已确认关联账号 ID：<code className="mono">{flow.accountId}</code>。
-                    {!flow.targetAccountId && (
-                      <>
-                        {' '}
-                        新添加的账号<strong>默认关闭每日定时计划</strong>，请立即前往账号详情页核对要执行的社区任务，并主动开启每日计划。
-                      </>
-                    )}
-                  </p>
+                  {!flow.targetAccountId && <p className="mt-2">回到签到首页查看两项任务和每日计划。</p>}
                   <div className="button-row mt-4">
                     <button
                       type="button"
                       className="btn btn-primary"
                       onClick={() => {
-                        const targetId = flow.accountId!;
                         closeLoginModal();
                         setFlow(null);
-                        navigate(`/accounts/${targetId}`);
+                        navigate('/');
                       }}
                     >
-                      前往选择任务并开启每日计划 <ArrowRight size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => {
-                        closeLoginModal();
-                        setFlow(null);
-                      }}
-                    >
-                      返回当前页面
+                      返回签到首页 <ArrowRight size={16} />
                     </button>
                   </div>
                 </div>
@@ -696,7 +679,7 @@ export const AddAccountModal: React.FC = () => {
                     <ShieldAlert size={18} />
                     <span>{FLOW_STATE_LABELS[flow.state]}</span>
                   </div>
-                  {flow.lastError && (
+                  {flow.lastError && !errorBanner && (
                     <p className="mt-2">
                       错误码：<code>{flow.lastError.code}</code> — {flow.lastError.message}
                     </p>
@@ -710,6 +693,7 @@ export const AddAccountModal: React.FC = () => {
               )}
             </div>
           )}
+          </>}
         </div>
 
         <div className="modal-footer">
@@ -717,7 +701,7 @@ export const AddAccountModal: React.FC = () => {
             关闭弹窗不会自动终止已提交的流程；如需作废当前流程请点击「取消登录」。
           </span>
           <div className="footer-actions">
-            {flow && !['completed', 'failed', 'canceled', 'expired'].includes(flow.state) && (
+            {!qrMode && flow && !['completed', 'failed', 'canceled', 'expired'].includes(flow.state) && (
               <button
                 type="button"
                 className="btn btn-danger-outline"

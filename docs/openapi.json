@@ -140,18 +140,8 @@
         ],
         "operationId": "initializeAdmin",
         "summary": "首次初始化管理员",
-        "description": "仅未初始化时接受；token 来自部署环境，不写入前端构建产物。已初始化返回409 ALREADY_INITIALIZED；初始化不自动登录。",
+        "description": "仅未初始化且请求来源受允许时接受。已初始化返回409 ALREADY_INITIALIZED；初始化不自动登录。",
         "security": [],
-        "parameters": [
-          {
-            "name": "X-Setup-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -647,6 +637,96 @@
                 }
               }
             },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/qr-logins": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "createQrLogin",
+        "summary": "用米游社 App 扫码登录",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "targetAccountId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已生成二维码。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QrLoginResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "扫码请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/qr-logins/{flowId}/poll": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "pollQrLogin",
+        "summary": "检查扫码状态并完成绑定",
+        "parameters": [
+          {
+            "name": "flowId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已读取扫码状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QrLoginResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "扫码请求失败。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2347,7 +2427,6 @@
               "FORBIDDEN",
               "CSRF_INVALID",
               "SETUP_REQUIRED",
-              "SETUP_TOKEN_INVALID",
               "ALREADY_INITIALIZED",
               "AUTH_INVALID",
               "RATE_LIMITED",
@@ -2588,6 +2667,7 @@
             "type": "string",
             "enum": [
               "cookie_max_age",
+              "exchange_expires_in",
               "unknown"
             ]
           }
@@ -2662,6 +2742,10 @@
           },
           "autoRefresh": {
             "type": "boolean"
+          },
+          "communitySignSupported": {
+            "type": "boolean",
+            "description": "当前是否持有可用于提交社区签到的授权。任务记录可能在完成打卡后才出现。"
           },
           "credential": {
             "$ref": "#/components/schemas/Credential"
@@ -2946,6 +3030,66 @@
           "expired"
         ]
       },
+      "QrLogin": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "state",
+          "url",
+          "expiresAt",
+          "accountId"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "scanned",
+              "expired",
+              "completed"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "accountId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "QrLoginResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "requestId"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/QrLogin"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "LoginFlow": {
         "type": "object",
         "additionalProperties": false,
@@ -3008,7 +3152,6 @@
                   "FORBIDDEN",
                   "CSRF_INVALID",
                   "SETUP_REQUIRED",
-                  "SETUP_TOKEN_INVALID",
                   "ALREADY_INITIALIZED",
                   "AUTH_INVALID",
                   "RATE_LIMITED",
@@ -3091,6 +3234,11 @@
             "enum": [
               "+86"
             ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["web", "community"],
+            "description": "省略时使用网页登录以兼容旧客户端。community 使用一次短信验证获取社区打卡和游戏福利凭据。"
           },
           "targetAccountId": {
             "type": "string",
@@ -3452,7 +3600,6 @@
                   "FORBIDDEN",
                   "CSRF_INVALID",
                   "SETUP_REQUIRED",
-                  "SETUP_TOKEN_INVALID",
                   "ALREADY_INITIALIZED",
                   "AUTH_INVALID",
                   "RATE_LIMITED",
@@ -3956,7 +4103,6 @@
                   "FORBIDDEN",
                   "CSRF_INVALID",
                   "SETUP_REQUIRED",
-                  "SETUP_TOKEN_INVALID",
                   "ALREADY_INITIALIZED",
                   "AUTH_INVALID",
                   "RATE_LIMITED",
@@ -4346,7 +4492,6 @@
                   "FORBIDDEN",
                   "CSRF_INVALID",
                   "SETUP_REQUIRED",
-                  "SETUP_TOKEN_INVALID",
                   "ALREADY_INITIALIZED",
                   "AUTH_INVALID",
                   "RATE_LIMITED",

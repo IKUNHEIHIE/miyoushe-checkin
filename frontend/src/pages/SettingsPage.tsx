@@ -260,7 +260,7 @@ export const SettingsPage: React.FC = () => {
             <span className="badge badge-cobalt">单实例系统配置</span>
             <span className="badge badge-slate">SMTP 密码只写不读 · 乐观锁版本控制</span>
           </div>
-          <h1 className="page-title">系统设置与邮件通知</h1>
+          <h1 className="page-title">设置</h1>
           <p className="page-subtitle">
             管理全局定时调度开关、脱敏日志保留天数以及 SMTP 邮件通知配置。
           </p>

@@ -1,13 +1,13 @@
 import { Fault, day, fault, id, iso, nextSchedule } from './core.js';
 import type { Api, Credentials, Run } from './core.js';
-import { Accounts, terminalOperations, terminalRuns } from './accounts.js';
+import { Accounts, communitySignKey, terminalOperations, terminalRuns } from './accounts.js';
 import { Challenges } from './login.js';
 import { NeedCaptcha } from './upstream.js';
 import type { MissionState, Upstream } from './upstream.js';
 import { Notifications } from './notifications.js';
 import { Games } from './games.js';
 
-const signed = (s: MissionState) => s.states.some(m => m.mission_key === 'continuous_sign' && m.is_get_award);
+const signed = (s: MissionState) => s.states.some(m => m.mission_key === communitySignKey && m.is_get_award);
 export class Worker {
   readonly locks = new Set<string>();
   private ticking = false;
@@ -20,6 +20,7 @@ export class Worker {
   event(run: Run, message: string, level: Api['RunEvent']['level'] = 'info', stepId: string | null = null) { const e: Api['RunEvent'] = { id: id(), runId: run.id, level, message, stepId, createdAt: iso() }; this.store.put('event', e.id, e); }
   create(accountId: string, input: Api['RunRequest'], source: Run['source'] = 'manual', parentRunId: string | null = null) {
     const a = this.accounts.get(accountId); this.accounts.validatePreferences(input.communityIds, input.taskKinds);
+    if (input.taskKinds.some(kind => kind !== 'game_sign') && !a.communitySignSupported) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '当前登录会话无法提交米游币签到，可查询余额和任务进度');
     if (!a.enabled) throw new Fault(409, 'ACCOUNT_DISABLED', '账号已停用');
     if ((input.taskKinds.some(k => k !== 'game_sign') && input.communityIds.some(x => !a.communityIds.includes(x))) || input.taskKinds.some(x => !a.taskKinds.includes(x))) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '请先在账号偏好中启用所选任务');
     const gameRoleIds = input.gameRoleIds ?? a.gameRoleIds ?? [];
@@ -71,17 +72,23 @@ export class Worker {
   private async checkGameCredentials(accountId: string, proof?: string) {
     const p = this.accounts.private(accountId), a = this.accounts.get(accountId);
     const renew = async () => { const version = this.accounts.row(accountId).credential_version; const credentials = await this.upstream.exchange(p.credentials, p.device, proof); this.accounts.replaceCredentials(accountId, { ...p, credentials }, version); };
-    if (a.autoRefresh && p.credentials.cookieExpiresAt && Date.parse(p.credentials.cookieExpiresAt) < Date.now() + 21600000) await renew();
+    if (!p.credentials.source && a.autoRefresh && p.credentials.cookieExpiresAt && Date.parse(p.credentials.cookieExpiresAt) < Date.now() + 21600000) await renew();
     const query = async () => { try { return await this.games.refresh(accountId); } catch (e) { if (e instanceof NeedCaptcha) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '角色查询需要先在官方页面完成验证后重试'); throw e; } };
     let snapshot;
     try { snapshot = await query(); }
-    catch (e) { if (!(e instanceof Fault) || e.code !== 'ACCOUNT_REAUTH_REQUIRED' || !a.autoRefresh) throw e; await renew(); snapshot = await query(); }
+    catch (e) { if (!(e instanceof Fault) || e.code !== 'ACCOUNT_REAUTH_REQUIRED' || !a.autoRefresh || p.credentials.source) throw e; await renew(); snapshot = await query(); }
     this.accounts.mark(accountId, 'active'); return snapshot;
   }
   private async executeOperation(operationId: string, proof?: string) {
     let o = this.operation(operationId); if (terminalOperations.has(o.state) || this.locks.has(o.accountId)) return;
     this.locks.add(o.accountId); o.state = 'running'; o.updatedAt = iso(); this.store.put('credential_operation', o.id, o);
-    try { await this.checkCredentials(o.accountId, o.kind === 'refresh_cookie', proof); o.state = 'succeeded'; o.challengeId = null; o.error = null; }
+    try {
+      if (this.accounts.private(o.accountId).credentials.source) {
+        if (o.kind === 'refresh_cookie') throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '该账号需要重新登录，无法自动续期');
+        await this.checkGameCredentials(o.accountId, proof);
+      } else await this.checkCredentials(o.accountId, o.kind === 'refresh_cookie', proof);
+      o.state = 'succeeded'; o.challengeId = null; o.error = null;
+    }
     catch (e) {
       if (e instanceof NeedCaptcha) {
         const c = this.challenges.create('credential_operation', o.id, 'credential_refresh', e.spec, p => this.executeOperation(o.id, p), () => this.operation(o.id).state === 'awaiting_verification', challengeId => { const x = this.operation(o.id); x.challengeId = challengeId; this.store.put('credential_operation', x.id, x); }, () => { const x = this.operation(o.id); x.state = 'failed'; x.error = new Fault(410, 'CHALLENGE_EXPIRED', '人工验证已过期，请重新发起凭据操作').view(); this.store.put('credential_operation', x.id, x); this.accounts.mark(x.accountId, 'unknown'); });
@@ -151,7 +158,7 @@ export class Worker {
         const selected = r.gameRoleIds ?? [];
         if (selected.some(key => !snapshot.roles.some(x => x.id === key && x.executable))) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '所选角色未绑定此账号或无法自动签到，请刷新角色列表');
         const roles = snapshot.roles.filter(x => x.executable && (!selected.length || selected.includes(x.id)));
-        if (!roles.length) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '该账号没有可执行签到福利的游戏角色');
+        if (!roles.length && !r.taskKinds.includes('community_sign')) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '该账号没有可执行签到福利的游戏角色');
         r.steps.push(...roles.map(role => ({ id: id(), communityId: role.communityId!, taskKind: 'game_sign' as const, gameRoleId: role.id, gameName: role.gameName, roleLabel: `${role.nickname} (${role.uid} / ${role.regionName})`, rewards: [], state: 'pending' as const, message: '等待游戏签到', rewardPoints: 0, upstreamRetcode: null, startedAt: null, finishedAt: null })));
         r.cancelRequestedAt = this.run(r.id).cancelRequestedAt ?? r.cancelRequestedAt;
         this.store.tx(() => { this.store.put('run', r.id, r); this.store.put('game_run_resolution', r.id, { resolved: true }); });
@@ -166,10 +173,20 @@ export class Worker {
         const claim = this.previousClaim(r, step);
         if (signed(baseline!)) { step.state = 'already_completed'; step.message = '已核对今日签到完成'; step.rewardPoints = 0; step.finishedAt = iso(); this.claim(r, step, 'confirmed'); continue; }
         if (claim?.state === 'unknown' || claim?.state === 'confirmed' || step.state === 'outcome_unknown') { step.state = 'outcome_unknown'; step.message = '先前请求结果无法确认，不重复提交'; step.finishedAt = iso(); continue; }
+        const dailySign = baseline!.states.find(m => m.mission_key === communitySignKey);
+        // The official mission response can omit continuous_sign until the first check-in of the day.
+        if (dailySign && dailySign.process >= 1) {
+          step.state = 'skipped'; step.message = '签到任务已完成，奖励待领取，请在米游社 App 查看'; step.finishedAt = iso();
+          r.error = new Fault(422, 'CAPABILITY_UNAVAILABLE', step.message).view();
+          this.event(r, step.message, 'info', step.id);
+          continue;
+        }
         step.state = 'running'; step.startedAt ??= iso(); this.store.put('run', r.id, r); this.claim(r, step, 'running');
         const p = this.accounts.private(r.accountId);
+        let signAccepted = false;
         try {
-          const result = await this.upstream.sign(p.credentials, p.device, step.communityId, proof);
+          const result = await this.upstream.sign(p.credentials, p.communityDevice ?? p.device, step.communityId, proof);
+          signAccepted = true;
           const after = await this.upstream.missions(p.credentials, p.device); this.accounts.cache(r.accountId, after);
           step.upstreamRetcode = result.retcode;
           if (!signed(after)) throw new Fault(502, 'UPSTREAM_OUTCOME_UNKNOWN', '官方返回后仍无法确认签到状态');
@@ -180,10 +197,16 @@ export class Worker {
           if (e instanceof NeedCaptcha) throw e;
           const f = fault(e);
           if (f.code === 'CHALLENGE_FAILED' && r.challengeId) throw f;
-          if (['UPSTREAM_OUTCOME_UNKNOWN', 'UPSTREAM_TIMEOUT'].includes(f.code)) {
+          if (signAccepted || ['UPSTREAM_OUTCOME_UNKNOWN', 'UPSTREAM_TIMEOUT'].includes(f.code)) {
             try { const after = await this.upstream.missions(p.credentials, p.device); this.accounts.cache(r.accountId, after); if (signed(after)) { step.state = 'succeeded'; step.message = '请求超时后通过状态查询确认完成'; step.rewardPoints = Math.max(0, Math.min(after.total - baseline!.total, after.received - baseline!.received)); this.claim(r, step, 'confirmed'); baseline = after; } else throw f; }
             catch { step.state = 'outcome_unknown'; step.message = '写入结果待核对，不自动重放'; step.rewardPoints = 0; this.claim(r, step, 'unknown'); r.error = new Fault(502, 'UPSTREAM_OUTCOME_UNKNOWN', step.message).view(); }
-          } else { step.state = 'failed'; step.message = f.message; r.error = f.view(); this.claim(r, step, 'retryable'); if (f.code === 'ACCOUNT_REAUTH_REQUIRED') this.accounts.mark(r.accountId, 'reauth_required'); }
+          } else {
+            step.state = 'failed'; step.message = f.message; r.error = f.view(); this.claim(r, step, 'retryable');
+            if (f.code === 'ACCOUNT_REAUTH_REQUIRED') {
+              if (p.communityDevice && p.credentials.source) this.accounts.revokeCommunityGrant(r.accountId);
+              else this.accounts.mark(r.accountId, 'reauth_required');
+            }
+          }
         }
         step.finishedAt = iso(); r.cancelRequestedAt = this.run(r.id).cancelRequestedAt ?? r.cancelRequestedAt; this.store.put('run', r.id, r); this.event(r, step.message, step.state === 'failed' || step.state === 'outcome_unknown' ? 'warning' : 'info', step.id);
       }

@@ -16,6 +16,7 @@ import { Storage } from './storage.js';
 import { MihoyoUpstream } from './upstream.js';
 import type { Upstream } from './upstream.js';
 import { Worker } from './worker.js';
+import { QrLogins, WebQrUpstream } from './qr-login.js';
 import { Games, MihoyoGames } from './games.js';
 import type { GameUpstream } from './games.js';
 import type { FastifyRequest } from 'fastify';
@@ -26,6 +27,8 @@ const contractPath = [resolve(import.meta.dirname, '../../docs/openapi.json'), r
 if (!contractPath) throw Error('Shared docs/openapi.json is required');
 const contract = JSON.parse(readFileSync(contractPath, 'utf8')) as Contract;
 export const contractVersion = contract.info.version;
+const packagePath = [resolve(import.meta.dirname, '../package.json'), resolve(import.meta.dirname, '../../package.json')].find(existsSync);
+const version: string = packagePath ? JSON.parse(readFileSync(packagePath, 'utf8')).version : contractVersion;
 function rewrite(value: any): any {
   if (Array.isArray(value)) return value.map(rewrite);
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([k]) => !['discriminator', 'example', 'writeOnly', 'readOnly'].includes(k)).map(([k, v]) => [k, k === '$ref' && typeof v === 'string' ? v.replace('#/components/schemas/', '') + '#' : rewrite(v)]));
@@ -36,14 +39,17 @@ type AdminRow = { id: string; username: string; password_hash: string };
 type StoredResponse = { status: number; payload: unknown };
 type AuthContext = { admin: AdminRow; token: string; expiresAt: string };
 
-export async function buildApp(config: Config, options: { upstream?: Upstream; gamesUpstream?: Partial<GameUpstream>; mailSender?: MailSender; startWorker?: boolean } = {}) {
+export async function buildApp(config: Config, options: { upstream?: Upstream; gamesUpstream?: Partial<GameUpstream>; qrUpstream?: Pick<WebQrUpstream, 'create' | 'poll'>; mailSender?: MailSender; startWorker?: boolean } = {}) {
   const store = new Storage(config), accounts = new Accounts(store), challenges = new Challenges();
   const upstream = options.upstream ?? new MihoyoUpstream(config.timeoutMs);
   const games = new Games(accounts, options.gamesUpstream ?? (options.upstream ? {} : new MihoyoGames(config.timeoutMs)));
-  const notifications = new Notifications(store, options.mailSender), logins = new Logins(accounts, upstream, challenges), worker = new Worker(accounts, upstream, challenges, notifications, games, () => logins.expire());
+  const qrGames = new MihoyoGames(config.timeoutMs);
+  const verifyWebSession = options.gamesUpstream?.gameRoles ?? qrGames.gameRoles.bind(qrGames);
+  const qrLogins = new QrLogins(accounts, options.qrUpstream ?? new WebQrUpstream(config.timeoutMs), verifyWebSession);
+  const notifications = new Notifications(store, options.mailSender), logins = new Logins(accounts, upstream, challenges, verifyWebSession), worker = new Worker(accounts, upstream, challenges, notifications, games, () => logins.expire());
   const app = Fastify({ logger: false, genReqId: () => id(), bodyLimit: 32768, requestTimeout: 60000, connectionTimeout: 65000 });
   await app.register(cookie);
-  await app.register(cors, { origin: config.origins, credentials: true, methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key', 'X-Setup-Token'], exposedHeaders: ['Retry-After'] });
+  await app.register(cors, { origin: config.origins, credentials: true, methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key'], exposedHeaders: ['Retry-After'] });
   const makeAjv = (coerce: boolean) => { const a = new Ajv({ removeAdditional: false, coerceTypes: coerce, strict: false, allErrors: false }); (addFormats as unknown as (a: Ajv) => void)(a); for (const [name, schema] of Object.entries(contract.components.schemas)) a.addSchema({ ...rewrite(schema), $id: name }); return a; };
   const bodyAjv = makeAjv(false), queryAjv = makeAjv(true);
   app.setValidatorCompiler(({ schema, httpPart }) => (httpPart === 'querystring' || httpPart === 'params' ? queryAjv : bodyAjv).compile(schema));
@@ -85,12 +91,11 @@ export async function buildApp(config: Config, options: { upstream?: Upstream; g
   }
   type Context = { request: FastifyRequest; params: Record<string, string>; query: any; body: any };
   const methods: Record<string, (c: Context) => unknown | Promise<unknown>> = {
-    getHealth: () => ({ status: 'ok', version: '0.2.0', database: 'ok', serverTime: iso() }),
+    getHealth: () => ({ status: 'ok', version, database: 'ok', serverTime: iso() }),
     getSetupStatus: () => ({ initialized: !!store.db.prepare('SELECT id FROM administrators LIMIT 1').get(), contractVersion }),
     initializeAdmin: async ({ request, body }) => {
-      store.limit('setup:' + request.ip, 5, 60000);
-      if (!constantEqual(String(request.headers['x-setup-token'] ?? ''), config.bootstrapToken)) throw new Fault(403, 'SETUP_TOKEN_INVALID', '初始化 token 无效');
       if (store.db.prepare('SELECT id FROM administrators LIMIT 1').get()) throw new Fault(409, 'ALREADY_INITIALIZED', '实例已完成初始化');
+      store.limit('setup:' + request.ip, 5, 60000);
       const pass = await passwordHash(body.password);
       return store.tx(() => { if (store.db.prepare('SELECT id FROM administrators LIMIT 1').get()) throw new Fault(409, 'ALREADY_INITIALIZED', '实例已完成初始化'); const admin = { id: id(), username: body.username }; store.db.prepare('INSERT INTO administrators(id,username,password_hash) VALUES(?,?,?)').run(admin.id, admin.username, pass); return admin; });
     },
@@ -117,6 +122,8 @@ export async function buildApp(config: Config, options: { upstream?: Upstream; g
     cancelLoginFlow: ({ params }) => logins.cancel(params.flowId!),
     sendLoginSms: ({ params }) => logins.send(params.flowId!),
     submitLoginCode: ({ params, body }) => logins.code(params.flowId!, body.code),
+    createQrLogin: ({ request, body }) => qrLogins.create(contexts.get(request)!.token, body.targetAccountId),
+    pollQrLogin: ({ request, params }) => qrLogins.poll(contexts.get(request)!.token, params.flowId!),
     getChallenge: ({ params }) => challenges.get(params.challengeId!),
     submitChallenge: ({ params, body }) => challenges.submit(params.challengeId!, body),
     renewChallenge: ({ params }) => challenges.renew(params.challengeId!),

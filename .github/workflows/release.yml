@@ -4,18 +4,22 @@ on:
     tags: ['v*']
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        arch: [x64, arm64]
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.12.0'
+          node-version: '24.x'
       - run: npm ci && npm run build && npm test -- --testTimeout=15000
         working-directory: frontend
       - run: npm ci && npm run build && npm test && npm prune --omit=dev
@@ -24,24 +28,37 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
+          tag="v$(node -p 'require("./backend/package.json").version')"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]
-          mkdir -p release/backend release/docs release/frontend release/node
-          cp -a backend/dist backend/node_modules backend/package.json release/backend/
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$tag" == "$GITHUB_REF_NAME" ]]; fi
+          mkdir -p release/backend/dist release/docs release/frontend release/node
+          cp -a backend/dist/src release/backend/dist/
+          cp -a backend/node_modules backend/package.json release/backend/
           cp docs/openapi.json release/docs/
           cp -a frontend/dist/. release/frontend/
-          cp deploy/gateway.mjs release/
-          nodefile="node-v24.12.0-linux-${{ matrix.arch }}.tar.xz"
-          curl -fsSLO "https://nodejs.org/dist/v24.12.0/$nodefile"
-          curl -fsSLO https://nodejs.org/dist/v24.12.0/SHASUMS256.txt
+          cp deploy/gateway.mjs LICENSE release/
+          nodeversion=$(node --version)
+          nodefile="node-${nodeversion}-linux-${{ matrix.arch }}.tar.xz"
+          curl -fsSLO --retry 3 "https://nodejs.org/dist/$nodeversion/$nodefile"
+          curl -fsSLO --retry 3 "https://nodejs.org/dist/$nodeversion/SHASUMS256.txt"
           grep "  $nodefile$" SHASUMS256.txt | sha256sum -c -
-          tar -xJf "$nodefile" --strip-components=1 -C release/node
+          tar -xJf "$nodefile" --strip-components=1 -C release/node --wildcards '*/bin/node' '*/LICENSE'
+          [[ $(release/node/bin/node -p process.arch) == '${{ matrix.arch }}' ]]
           name="miyoushe-${tag}-linux-${{ matrix.arch }}.tar.gz"
           tar -czf "$name" -C release .
           sha256sum "$name" > "$name.sha256"
+      - name: Test prebuilt installer
+        run: |
+          version=$(node -p 'require("./backend/package.json").version')
+          sudo env MIYOUSHE_ASSET_DIR="$PWD" MIYOUSHE_VERSION="v$version" bash deploy/install.sh
+          curl -fsS http://127.0.0.1:8080/api/v1/health | jq -e --arg version "$version" '.data.status == "ok" and .data.version == $version'
+          curl -fsS http://127.0.0.1:8080/api/v1/setup/status | jq -e '.data.initialized == false'
+          curl -fsS http://127.0.0.1:8080/ > "$RUNNER_TEMP/miyoushe.html"
+          grep -q '/assets/' "$RUNNER_TEMP/miyoushe.html"
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.arch }}
+          if-no-files-found: error
           path: |
             miyoushe-*.tar.gz
             miyoushe-*.sha256
@@ -49,6 +66,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -58,4 +77,9 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" assets/* deploy/install.sh --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          for arch in x64 arm64; do
+            name="miyoushe-$GITHUB_REF_NAME-linux-$arch.tar.gz"
+            (cd assets && sha256sum -c "$name.sha256")
+          done
+          gh release create "$GITHUB_REF_NAME" assets/* deploy/install.sh --verify-tag --title "$GITHUB_REF_NAME" --generate-notes

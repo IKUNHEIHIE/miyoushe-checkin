@@ -7,7 +7,7 @@
 
 开源、自托管的米游社多账号管理面板：在你自己的服务器上管理多个已授权账号，完成社区签到（米游币）与游戏签到福利，并查看运行记录与奖励。
 
-每个部署者运行自己的实例，不提供公共注册、账号托管或代挂服务。当前版本 **v0.2.0**（契约 `0.2.0`）。
+每个部署者运行自己的实例，不提供公共注册、账号托管或代挂服务。当前版本 **v0.3.0**（契约 `0.2.0`）。
 
 > [!WARNING]
 > 本项目调用米哈游的**非官方接口**，接口可能随时变动，使用自动化签到存在触发风控或违反用户协议的风险。请只使用你本人有权操作的账号，并自行评估后果。项目不保证签到成功、不保证账号安全、不提供任何形式的担保。
@@ -18,7 +18,8 @@
 ## 功能
 
 - **多账号管理**：每个账号拥有独立的设备上下文、Cookie 容器与加密凭据，账号之间不共享登录态。
-- **短信登录**：使用全新设备标识，不依赖 App 旧 Cookie 或设备 FP；人机验证由用户本人手动完成，不集成自动打码。
+- **App 扫码登录**：用米游社 App 扫码并确认，绑定账号的游戏签到福利。网页凭据到期后重新扫码。
+- **短信登录**：一次短信验证开通米游币打卡和游戏签到福利。新账号默认加入北京时间 06:00 开始的服务器每日计划，可在面板调整或暂停。
 - **社区签到**：查询米游币任务、执行签到、核对到账与重复签到。
 - **游戏签到福利**：按绑定角色逐个签到，展示游戏奖励与签到天数。
 - **每日调度**：每账号独立时间、固定 Asia/Shanghai 时区、0–10 分钟错峰、全局暂停。
@@ -29,14 +30,13 @@
 
 ### 方式一：Linux 预编译安装（推荐）
 
-Release 提供 Linux x64 / arm64 安装包，自带 Node 运行时，无需 Docker 或本机编译。需要 root、systemd、curl、tar 与 sha256sum。下面的命令以 v0.2.0 为例，可在 [Releases](https://github.com/IKUNHEIHIE/miyoushe-checkin/releases) 页替换为最新版本。
+[GitHub Releases](https://github.com/IKUNHEIHIE/miyoushe-checkin/releases) 提供 Linux x64 和 ARM64 安装包，内含已构建的前后端、运行依赖和 Node.js。适用于使用 systemd 和 glibc 2.28 或更新版本的 Linux。目标服务器需有 `curl`、`tar`、`sha256sum` 和 `ss`，安装时使用 `sudo`。
 
 ```bash
-curl -fL -o install.sh https://github.com/IKUNHEIHIE/miyoushe-checkin/releases/download/v0.2.0/install.sh
-sudo bash install.sh
+curl -fsSL -o install.sh https://github.com/IKUNHEIHIE/miyoushe-checkin/releases/latest/download/install.sh && sudo bash install.sh
 ```
 
-脚本安装到 `/opt/miyoushe-checkin`，创建 `miyoushe` 系统用户，并注册两个 systemd 服务：后端（`127.0.0.1:3000`）与本机静态网关（`127.0.0.1:8080`）。可通过 `MIYOUSHE_VERSION` 指定其他版本。
+脚本会选择对应架构的最新安装包，校验 SHA-256，安装到 `/opt/miyoushe-checkin`，并启动后端（`127.0.0.1:3000`）和网页网关（`127.0.0.1:8080`）。指定版本时可运行 `sudo env MIYOUSHE_VERSION=v0.3.0 bash install.sh`。脚本适用于全新安装，检测到已有部署时会停止。
 
 服务默认只监听服务器本机，从自己的电脑建立 SSH 隧道后访问：
 
@@ -44,7 +44,9 @@ sudo bash install.sh
 ssh -L 8080:127.0.0.1:8080 用户名@服务器
 ```
 
-然后打开 `http://127.0.0.1:8080`。首次初始化令牌保存在 `/opt/miyoushe-checkin/.env` 的 `BOOTSTRAP_TOKEN`，请与数据库 `/opt/miyoushe-checkin/data/` 一起安全备份。默认 HTTP 配置仅适用于本机或 SSH 隧道；公网访问必须另行配置 HTTPS、Secure Cookie（`COOKIE_SECURE=true`）和允许的 Origin。
+然后打开 `http://127.0.0.1:8080`。首次访问时，在网页中设置管理员账号和密码。请安全备份 .env 和数据库。默认 HTTP 配置仅适用于本机或 SSH 隧道；公网访问必须另行配置 HTTPS、Secure Cookie（`COOKIE_SECURE=true`）和允许的 Origin。
+
+首次设置完成前，任何能访问面板的人都可以创建管理员。请完成初始化后再向公众开放。
 
 ### 方式二：Docker
 
@@ -52,7 +54,7 @@ ssh -L 8080:127.0.0.1:8080 用户名@服务器
 
 ```bash
 cd backend
-# 在 backend/.env 中设置 DATA_ENCRYPTION_KEY、BOOTSTRAP_TOKEN、ALLOWED_ORIGINS
+# 在 backend/.env 中设置 DATA_ENCRYPTION_KEY、ALLOWED_ORIGINS
 docker compose up -d --build
 ```
 
@@ -66,12 +68,12 @@ Compose 将端口暴露到 `127.0.0.1:3000`，数据保存在命名卷。容器�
 cd backend
 npm ci
 cp .env.example .env
-# 生成两个独立密钥并写入 backend/.env
-node -e "const c=require('node:crypto'); console.log('DATA_ENCRYPTION_KEY='+c.randomBytes(32).toString('base64'));console.log('BOOTSTRAP_TOKEN='+c.randomBytes(32).toString('base64url'))"
+# 生成数据加密密钥并写入 backend/.env
+node -e "const c=require('node:crypto'); console.log('DATA_ENCRYPTION_KEY='+c.randomBytes(32).toString('base64'))"
 npm run dev
 ```
 
-`.env.example` 已包含本地开发所需的 `ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173`，只需填入生成的两个密钥。
+`.env.example` 已包含本地开发所需的 `ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173`，只需填入生成的数据加密密钥。
 
 另开终端启动前端：
 
@@ -81,7 +83,7 @@ npm ci
 npm run dev
 ```
 
-打开 `http://127.0.0.1:5173`，首次使用 `.env` 中的 `BOOTSTRAP_TOKEN` 初始化管理员。前端通过 Vite 代理把 `/api` 转发到 `http://127.0.0.1:3000`。
+打开 `http://127.0.0.1:5173`，首次访问时在网页中设置管理员账号和密码。前端通过 Vite 代理把 `/api` 转发到 `http://127.0.0.1:3000`。
 
 ## 已实现与验证范围
 

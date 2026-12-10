@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ShieldCheck, KeyRound, Lock, User, AlertTriangle } from 'lucide-react';
+import { ShieldCheck, Lock, User, AlertTriangle } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
 import { useApp } from '../context/AppContext';
 
@@ -12,7 +12,6 @@ export const SetupPage: React.FC = () => {
     pushToast
   } = useApp();
 
-  const [setupToken, setSetupToken] = useState('');
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -38,7 +37,7 @@ export const SetupPage: React.FC = () => {
 
     setSubmitting(true);
     try {
-      const res = await apiClient.initializeAdmin(setupToken.trim(), {
+      const res = await apiClient.initializeAdmin({
         username: username.trim(),
         password
       });
@@ -88,7 +87,7 @@ export const SetupPage: React.FC = () => {
           </div>
           <h1 className="auth-title">初始化自托管签到面板</h1>
           <p className="auth-subtitle">
-            本产品为单实例自托管架构：仅设置一名面板管理员来统一管理你的多个米游社账号，不开放公共注册。初始化完成后将跳转至登录页（不自动登录）。
+            设置管理员用户名和密码。完成后即可用这个账号登录面板。
           </p>
         </div>
 
@@ -115,28 +114,6 @@ export const SetupPage: React.FC = () => {
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="form-stack">
-          <div className="form-group">
-            <label htmlFor="setup-token-input" className="form-label">
-              部署者初始化令牌 (Header: <code>X-Setup-Token</code>)
-            </label>
-            <div className="input-icon-wrap">
-              <KeyRound size={16} className="input-icon" />
-              <input
-                id="setup-token-input"
-                type="password"
-                autoComplete="off"
-                className="form-input mono"
-                placeholder="请输入服务端环境变量配置的初始化 Token"
-                value={setupToken}
-                onChange={(e) => setSetupToken(e.target.value)}
-                required
-              />
-            </div>
-            <span className="form-hint">
-              来自部署环境配置，不会写入前端构建产物。（模拟模式下输入 <code>invalid-token</code> 可测试 403 拒绝）
-            </span>
-          </div>
-
           <div className="form-group">
             <label htmlFor="setup-username-input" className="form-label">
               面板管理员用户名 (3–64 位，允许字母/数字/<code>_.-</code>)
@@ -204,7 +181,7 @@ export const SetupPage: React.FC = () => {
           <button
             type="submit"
             className="btn btn-primary btn-full mt-2"
-            disabled={submitting || !setupToken.trim() || username.trim().length < 3 || password.length < 12}
+            disabled={submitting || username.trim().length < 3 || password.length < 12}
           >
             <ShieldCheck size={16} />
             {submitting ? '正在提交初始化...' : '完成实例初始化并前往登录'}

@@ -7,8 +7,8 @@ export type Api = components['schemas'];
 export type Account = Api['Account'];
 export type Run = Api['Run'];
 export type Device = { id: string; fp?: string };
-export type Credentials = { aid: string; mid: string; stoken: string; ltoken: string; cookieToken: string; cookieExpiresAt: string | null };
-export type Config = { databasePath: string; key: Buffer; bootstrapToken: string; origins: string[]; secureCookie: boolean; timeoutMs: number; host: string; port: number };
+export type Credentials = { aid: string; mid: string; stoken: string; ltoken: string; cookieToken: string; cookieExpiresAt: string | null; expirySource?: 'exchange_expires_in'; source?: 'web_qr' | 'web_sms' };
+export type Config = { databasePath: string; key: Buffer; origins: string[]; secureCookie: boolean; timeoutMs: number; host: string; port: number };
 export const id = randomUUID;
 export const iso = (ms = Date.now()) => new Date(ms).toISOString();
 export const day = (ms = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
@@ -25,8 +25,6 @@ export function configFromEnv(): Config {
   const raw = process.env.DATA_ENCRYPTION_KEY ?? '';
   const key = Buffer.from(raw, 'base64');
   if (key.length !== 32 || key.toString('base64') !== raw) throw Error('DATA_ENCRYPTION_KEY must be exactly 32 random bytes encoded as base64');
-  const bootstrapToken = process.env.BOOTSTRAP_TOKEN ?? '';
-  if (bootstrapToken.length < 32) throw Error('BOOTSTRAP_TOKEN must have at least 32 random characters');
   const origins = (process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
   if (!origins.length || origins.some(s => { try { return new URL(s).origin !== s; } catch { return true; } })) throw Error('ALLOWED_ORIGINS must contain exact http(s) origins');
   if (origins.some(s => !/^https?:\/\//.test(s))) throw Error('Invalid origin scheme');
@@ -36,7 +34,7 @@ export function configFromEnv(): Config {
   mkdirSync(dirname(databasePath), { recursive: true, mode: 0o700 });
   const port = Number(process.env.PORT ?? 3000), timeoutMs = Number(process.env.UPSTREAM_TIMEOUT_MS ?? 15000);
   if (!Number.isInteger(port) || port < 1 || port > 65535 || !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60000) throw Error('Invalid PORT or UPSTREAM_TIMEOUT_MS');
-  return { databasePath, key, bootstrapToken, origins, secureCookie, timeoutMs, host: process.env.HOST ?? '127.0.0.1', port };
+  return { databasePath, key, origins, secureCookie, timeoutMs, host: process.env.HOST ?? '127.0.0.1', port };
 }
 export class Vault {
   constructor(private key: Buffer, private instance: string) {}

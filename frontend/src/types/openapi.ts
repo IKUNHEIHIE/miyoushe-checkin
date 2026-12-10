@@ -7,7 +7,6 @@ export type ErrorCode =
   | 'FORBIDDEN'
   | 'CSRF_INVALID'
   | 'SETUP_REQUIRED'
-  | 'SETUP_TOKEN_INVALID'
   | 'ALREADY_INITIALIZED'
   | 'AUTH_INVALID'
   | 'RATE_LIMITED'
@@ -116,7 +115,7 @@ export interface Credential {
   lastCookieIssuedAt: string | null;
   cookieStorageExpiresAt: string | null;
   rootExpiresAt: string | null;
-  expirySource: 'cookie_max_age' | 'unknown';
+  expirySource: 'cookie_max_age' | 'exchange_expires_in' | 'unknown';
 }
 
 export type TaskKind =
@@ -145,6 +144,7 @@ export interface Account {
   communityIds: number[];
   taskKinds: TaskKind[];
   autoRefresh: boolean;
+  communitySignSupported?: boolean;
   credential: Credential;
   version: number;
   createdAt: string;
@@ -228,6 +228,14 @@ export type FlowNextAction =
   | 'restart'
   | 'none';
 
+export interface QrLogin {
+  id: string;
+  state: 'waiting' | 'scanned' | 'expired' | 'completed';
+  url: string | null;
+  expiresAt: string;
+  accountId: string | null;
+}
+
 export interface LoginFlow {
   id: string;
   state: FlowState;
@@ -246,6 +254,7 @@ export interface LoginFlow {
 export interface CreateFlowRequest {
   phone: string;
   countryCode: '+86';
+  mode?: 'web' | 'community';
   targetAccountId?: string;
 }
 

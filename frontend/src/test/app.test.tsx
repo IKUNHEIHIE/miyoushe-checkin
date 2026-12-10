@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 import { apiClient } from '../api/client';
@@ -18,7 +18,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     window.localStorage.setItem('mys_console_api_mode', 'mock');
     window.history.pushState({}, '', '/?mode=mock&scenario=setup-required');
     render(<App />);
-    await screen.findByRole('heading', { name: '实例运行概览' });
+    await screen.findByRole('heading', { name: '签到' });
     expect(globalThis.fetch).toHaveBeenCalledWith('/api/v1/setup/status', expect.objectContaining({ method: 'GET', credentials: 'include' }));
     expect(screen.queryByRole('group', { name: '接口运行模式切换' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: '切换模拟场景' })).not.toBeInTheDocument();
@@ -34,9 +34,10 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
       expect(screen.getByText('初始化自托管签到面板')).toBeInTheDocument();
     });
 
+    expect(screen.queryByLabelText(/部署者初始化令牌/i)).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe('/setup');
     const pwdInput = screen.getByLabelText(/面板管理员密码/i);
     const confirmInput = screen.getByLabelText(/确认管理员密码/i);
-    await user.type(screen.getByLabelText(/部署者初始化令牌/i), 'synthetic-setup-token');
     await user.type(pwdInput, 'StrongAdminPass123!');
     await user.type(confirmInput, 'StrongAdminPass123!');
 
@@ -63,12 +64,30 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     fetchSpy.mockRestore();
   });
 
-  it('3. 短信登录完整闭环：创建不发短信 -> awaiting_captcha 人工验证(含失败更新会话) -> 保留前导零字符串验证码 -> 轮询完成终止', async () => {
+  it('在签到首页开启自动签到，并查看手动签到结果', async () => {
+    setMockPreset('missions-unfetched');
+    const user = userEvent.setup();
+    render(<App />);
+    const card = within(await screen.findByRole('article', { name: '虚构数据，仅供前端开发' }));
+    const turnOn = await card.findByRole('button', { name: '开启自动签到' });
+    await waitFor(() => expect(turnOn).toBeEnabled());
+    await user.click(turnOn);
+    await card.findByText('自动签到已开启');
+    await user.click(card.getByRole('button', { name: '立即签到' }));
+    await card.findByRole('link', { name: /等待签到/ });
+    await card.findByRole('link', { name: /签到完成/ }, { timeout: 5000 });
+    const turnOff = await card.findByRole('button', { name: '关闭自动签到' });
+    await waitFor(() => expect(turnOff).toBeEnabled());
+    await user.click(turnOff);
+    await card.findByText('自动签到未开启');
+  });
+
+  it('3. 短信登录完整闭环：获取短信验证码 -> awaiting_captcha 人工验证(含失败更新会话) -> 保留前导零字符串验证码 -> 轮询完成终止', async () => {
     const user = userEvent.setup();
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('实例运行概览')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '签到' })).toBeInTheDocument();
     });
 
     // 打开添加米游社账号弹窗
@@ -78,18 +97,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     const phoneInput = await screen.findByLabelText(/中国大陆手机号码/i);
     await user.type(phoneInput, '13900000000');
 
-    const createBtn = screen.getByRole('button', { name: /第一步：创建登录流程/i });
-    await user.click(createBtn);
-
-    // 确认状态为 created，且没有谎称短信已发送
-    await waitFor(() => {
-      expect(screen.getByText(/等待发送短信验证码/i)).toBeInTheDocument();
-      expect(screen.queryByText(/短信验证码已发送至/i)).not.toBeInTheDocument();
-    });
-
-    // 点击发送短信 -> 触发 awaiting_captcha 并打开统一人工验证舱
-    const sendSmsBtn = screen.getByRole('button', { name: /获取验证码（发送短信）/i });
-    await user.click(sendSmsBtn);
+    await user.click(screen.getByRole('button', { name: '获取短信验证码' }));
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '点击开始手动验证' })).toBeInTheDocument();
@@ -137,7 +145,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
       () => {
         expect(screen.getByText(/米游社账号绑定成功！/i)).toBeInTheDocument();
         expect(
-          screen.getByRole('button', { name: /前往选择任务并开启每日计划/i })
+          screen.getByRole('button', { name: /返回签到首页/i })
         ).toBeInTheDocument();
       },
       { timeout: 4500 }
@@ -150,10 +158,13 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     const user = userEvent.setup();
     render(<App />);
 
+    await user.click(await screen.findByText('米游币与社区任务'));
+    await user.click(screen.getByText('登录状态与诊断'));
+    await user.click(screen.getByText('高级账号设置'));
     await waitFor(() => {
       expect(screen.getByTestId('mission-total-points')).toHaveTextContent('尚未获取');
       expect(screen.getByTestId('mission-today-points')).toHaveTextContent('尚未获取');
-      expect(screen.getByTestId('mission-can-get-points')).toHaveTextContent('尚未获取');
+      expect(screen.getByTestId('mission-sign-status')).toHaveTextContent('待查询');
     });
 
     // 验证根凭据有效期未知文案
@@ -169,6 +180,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     await waitFor(() => {
       expect(screen.getByTestId('mission-total-points')).toHaveTextContent('1030 米游币');
       expect(screen.getByTestId('mission-today-points')).toHaveTextContent('30 米游币');
+      expect(screen.getByTestId('mission-sign-status')).toHaveTextContent('已打卡');
     });
   });
 
@@ -178,6 +190,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     const user = userEvent.setup();
     render(<App />);
 
+    await user.click(await screen.findByText('高级账号设置'));
     const remarkInput = await screen.findByLabelText(/账号备注/i);
     await user.clear(remarkInput);
     await user.type(remarkInput, '我的新备注修改');
@@ -201,6 +214,23 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
         screen.queryByText(/检测到账号配置版本冲突 \(409 VERSION_CONFLICT\)/i)
       ).not.toBeInTheDocument();
     });
+  });
+
+  it('账号设置页默认收起高级信息，并在确认后删除账号', async () => {
+    setMockPreset('missions-unfetched');
+    window.history.pushState({}, '', '/accounts/11111111-1111-4111-8111-111111111111');
+    const user = userEvent.setup();
+    const remove = vi.spyOn(apiClient, 'deleteAccount');
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: '自动签到时间' })).toBeVisible();
+    expect(screen.getByText('高级账号设置').closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByText('登录状态与诊断').closest('details')).not.toHaveAttribute('open');
+    await user.click(screen.getByRole('button', { name: '删除账号' }));
+    expect(remove).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '确认删除' }));
+    await screen.findByRole('heading', { name: '签到' });
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', expect.any(String));
   });
 
   it('6. SMTP 密码保留语义：不回填 ******，留空保存保留原密码，支持新设与 clearPassword 及测试邮件轮询', async () => {

@@ -6,3 +6,4 @@ data/
 *.sqlite*
 *.lock
 !package-lock.json
+ssh-tablet.local.md

@@ -52,9 +52,10 @@ interface AppContextValue {
     open: boolean;
     targetAccount: Account | null;
     recoverFlowId: string | null;
+    community?: boolean;
   };
   openAddAccount: () => void;
-  openReloginAccount: (account: Account) => void;
+  openReloginAccount: (account: Account, community?: boolean) => void;
   openRecoverFlow: (flowId: string) => void;
   closeLoginModal: () => void;
   savedRecoverableFlowId: string | null;
@@ -99,11 +100,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  const [loginModalState, setLoginModalState] = useState<{
-    open: boolean;
-    targetAccount: Account | null;
-    recoverFlowId: string | null;
-  }>({
+  const [loginModalState, setLoginModalState] = useState<AppContextValue['loginModalState']>({
     open: false,
     targetAccount: null,
     recoverFlowId: null
@@ -258,11 +255,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
-  const openReloginAccount = useCallback((account: Account) => {
+  const openReloginAccount = useCallback((account: Account, community = false) => {
     setLoginModalState({
       open: true,
       targetAccount: account,
-      recoverFlowId: null
+      recoverFlowId: null,
+      community
     });
   }, []);
 

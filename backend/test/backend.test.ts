@@ -8,11 +8,12 @@ import { buildApp } from '../src/app.js';
 import { Fault, Vault, day, iso, nextSchedule } from '../src/core.js';
 import type { Api, Config, Credentials, Device } from '../src/core.js';
 import type { LoginToken, MissionState, Upstream } from '../src/upstream.js';
-import { MihoyoUpstream, NeedCaptcha } from '../src/upstream.js';
+import { MihoyoUpstream, NeedCaptcha, workingCookie } from '../src/upstream.js';
 import { Ajv } from 'ajv';
 import addFormats from 'ajv-formats';
 import { DatabaseSync } from 'node:sqlite';
 import { MihoyoGames, roleId } from '../src/games.js';
+import { WebQrUpstream } from '../src/qr-login.js';
 import type { BoundRole, GameInfo, GameUpstream } from '../src/games.js';
 
 const spec = JSON.parse(readFileSync(new URL('../../docs/openapi.json', import.meta.url), 'utf8'));
@@ -38,17 +39,18 @@ class FakeUpstream implements Upstream {
   balances = new Map<string, number>();
   challenge(): NeedCaptcha { return new NeedCaptcha({ version: 'gt4', config: { captchaId: 'synthetic-not-official', challenge: null, newCaptcha: null, offline: false, product: 'bind', language: 'zho', riskType: 'slide', userInfo: null }, verify: async value => { if (value.version !== 'gt4' || value.result.pass_token !== 'synthetic-proof') throw new Fault(422, 'CHALLENGE_FAILED', '模拟验证结果无效'); return 'verified'; } }); }
   async sendSms(_phone: string, _device: Device, proof?: string) { this.smsCalls++; if (this.requireCaptcha && proof !== 'verified') throw this.challenge(); return { actionType: 'login', countdown: 60 }; }
-  async login(phone: string, code: string) { this.loginCalls++; if (code !== '012345') throw new Fault(422, 'SMS_CODE_INVALID', '验证码无效'); const aid = phone.endsWith('2') ? '200000002' : '100000001'; return { aid, mid: 'mid-' + aid, stoken: 'v2_synthetic-' + aid }; }
-  async exchange(token: LoginToken): Promise<Credentials> { this.exchanges.push(token.aid); if (this.expiredRoot) throw new Fault(409, 'ACCOUNT_REAUTH_REQUIRED', '模拟根凭据失效'); return { ...token, ltoken: 'synthetic-l-' + token.aid, cookieToken: 'synthetic-cookie-' + token.aid, cookieExpiresAt: iso(Date.now() + 172800000) }; }
-  async missions(c: Credentials): Promise<MissionState> { this.reads.push(c.aid); assert.equal(c.cookieToken, 'synthetic-cookie-' + c.aid); assert.equal(c.stoken, 'v2_synthetic-' + c.aid); if (this.verifyFails) throw new Fault(504, 'UPSTREAM_TIMEOUT', '模拟查询超时'); const completed = this.signedAccounts.has(c.aid); return { total: this.balances.get(c.aid) ?? 1000, received: completed ? 30 : 0, canGet: completed ? 0 : 30, states: completed ? [{ mission_id: 58, mission_key: 'continuous_sign', happened_times: 1, process: 1, is_get_award: true }] : [] }; }
+  async login(phone: string, code: string, _actionType?: string, _device?: Device, _proof?: string) { this.loginCalls++; if (code !== '012345') throw new Fault(422, 'SMS_CODE_INVALID', '验证码无效'); const aid = phone.endsWith('2') ? '200000002' : '100000001'; return { aid, mid: 'mid-' + aid, stoken: 'v2_synthetic-' + aid }; }
+  async exchange(token: LoginToken, _device?: Device): Promise<Credentials> { this.exchanges.push(token.aid); if (this.expiredRoot) throw new Fault(409, 'ACCOUNT_REAUTH_REQUIRED', '模拟根凭据失效'); return { ...token, ltoken: 'synthetic-l-' + token.aid, cookieToken: 'synthetic-cookie-' + token.aid, cookieExpiresAt: iso(Date.now() + 172800000) }; }
+  async missions(c: Credentials, _device?: Device): Promise<MissionState> { this.reads.push(c.aid); assert.equal(c.cookieToken, 'synthetic-cookie-' + c.aid); assert.equal(c.stoken, 'v2_synthetic-' + c.aid); if (this.verifyFails) throw new Fault(504, 'UPSTREAM_TIMEOUT', '模拟查询超时'); const completed = this.signedAccounts.has(c.aid); return { total: this.balances.get(c.aid) ?? 1000, received: completed ? 30 : 0, canGet: completed ? 0 : 30, states: [{ mission_id: 58, mission_key: 'continuous_sign', happened_times: Number(completed), process: Number(completed), is_get_award: completed }] }; }
   async sign(c: Credentials, _d: Device, _community: number, proof?: string) { this.signCalls.push(c.aid); if (this.signCaptcha && proof !== 'verified') throw this.challenge(); if (this.unknownWrite) throw new Fault(502, 'UPSTREAM_OUTCOME_UNKNOWN', '模拟写入超时'); if (this.signedAccounts.has(c.aid)) return { retcode: 1008, points: 0 }; this.signedAccounts.add(c.aid); this.balances.set(c.aid, 1030); return { retcode: 0, points: 30 }; }
 }
 const origin = 'http://localhost:5173';
-const config = (path = ':memory:', key = randomBytes(32)): Config => ({ databasePath: path, key, bootstrapToken: 'synthetic-bootstrap-token-000000000000000', origins: [origin], secureCookie: false, timeoutMs: 1000, host: '127.0.0.1', port: 3000 });
-async function harness(t: test.TestContext, fake = new FakeUpstream(), cfg = config(), gamesUpstream?: GameUpstream) {
+const config = (path = ':memory:', key = randomBytes(32)): Config => ({ databasePath: path, key, origins: [origin], secureCookie: false, timeoutMs: 1000, host: '127.0.0.1', port: 3000 });
+async function harness(t: test.TestContext, fake = new FakeUpstream(), cfg = config(), gamesUpstream?: GameUpstream, qrUpstream?: Pick<WebQrUpstream, 'create' | 'poll'>) {
   const sentMail: unknown[] = [];
-  const ctx = await buildApp(cfg, { upstream: fake, gamesUpstream, startWorker: false, mailSender: async (...args) => { sentMail.push(args); } }); t.after(() => ctx.app.close());
-  const setup = await ctx.app.inject({ method: 'POST', url: '/api/v1/setup', headers: { origin, 'x-setup-token': cfg.bootstrapToken }, payload: { username: 'admin', password: 'synthetic-admin-password' } }); assert.equal(setup.statusCode, 201, setup.body);
+  const ctx = await buildApp(cfg, { upstream: fake, gamesUpstream, qrUpstream, startWorker: false, mailSender: async (...args) => { sentMail.push(args); } }); t.after(() => ctx.app.close());
+  const setup = await ctx.app.inject({ method: 'POST', url: '/api/v1/setup', headers: { origin }, payload: { username: 'admin', password: 'synthetic-admin-password' } }); assert.equal(setup.statusCode, 201, setup.body);
+  assert.equal(setup.headers['set-cookie'], undefined);
   const login = await ctx.app.inject({ method: 'POST', url: '/api/v1/auth/login', headers: { origin }, payload: { username: 'admin', password: 'synthetic-admin-password' } }); assert.equal(login.statusCode, 200, login.body);
   checkResponse('POST', '/setup', setup.statusCode, setup.json()); checkResponse('POST', '/auth/login', login.statusCode, login.json());
   const cookie = login.headers['set-cookie']!.toString().split(';')[0]!, csrf = login.json().data.csrfToken;
@@ -60,6 +62,9 @@ test('contract routes build; initialization, auth, CSRF, origin and unknown fiel
   const h = await harness(t);
   assert.equal((await h.api('GET', '/health')).json().data.status, 'ok');
   assert.equal((await h.api('GET', '/setup/status')).json().data.initialized, true);
+  const repeatSetup = await h.app.inject({ method: 'POST', url: '/api/v1/setup', headers: { origin }, payload: { username: 'another-admin', password: 'synthetic-other-password' } });
+  assert.equal(repeatSetup.statusCode, 409);
+  assert.equal(repeatSetup.json().error.code, 'ALREADY_INITIALIZED');
   assert.equal((await h.api('GET', '/auth/session')).json().data.admin.username, 'admin');
   const unauth = await h.app.inject('/api/v1/accounts'); assert.equal(unauth.statusCode, 401);
   const noCsrf = await h.app.inject({ method: 'POST', url: '/api/v1/login-flows', headers: { origin, cookie: h.cookie, 'idempotency-key': randomUUID() }, payload: { phone: '13900000001', countryCode: '+86' } }); assert.equal(noCsrf.statusCode, 403);
@@ -93,6 +98,80 @@ test('idempotency coalesces concurrent SMS; body changes conflict; cooldown surv
   const smsKey = randomUUID(); const [a, b] = await Promise.all([h.api('POST', `/login-flows/${fid}/send-sms`, undefined, smsKey), h.api('POST', `/login-flows/${fid}/send-sms`, undefined, smsKey)]); assert.equal(a.statusCode, 200, a.body); assert.equal(b.statusCode, 200); assert.equal(h.fake.smsCalls, 1);
   assert.equal((await h.api('POST', `/login-flows/${fid}/send-sms`)).statusCode, 429);
 });
+test('a rejected credential exchange reports where login stopped', async t => {
+  const fake = new FakeUpstream();
+  fake.exchange = async () => { throw new Fault(502, 'UPSTREAM_ERROR', '官方暂时无法完成此操作', false, { upstreamRetcode: 1002 }); };
+  const h = await harness(t, fake);
+  const flow = (await h.api('POST', '/login-flows', { phone: '13900000001', countryCode: '+86' })).json().data;
+  await h.api('POST', `/login-flows/${flow.id}/send-sms`);
+  const response = await h.api('POST', `/login-flows/${flow.id}/submit-code`, { code: '012345' });
+  assert.equal(response.statusCode, 502);
+  assert.match(response.json().error.message, /获取签到凭据.*1002/);
+  assert.equal((await h.api('GET', `/login-flows/${flow.id}`)).json().data.nextAction, 'restart');
+});
+test('official web QR confirmation binds a games-only account without returning credentials', async t => {
+  const transport: typeof fetch = async input => {
+    if (String(input).endsWith('/createQRLogin')) return Response.json({ retcode: 0, data: { url: 'https://user.mihoyo.com/login-platform/mobile.html?tk=synthetic&token_types=4', ticket: 'server-only-ticket' } });
+    const headers = new Headers();
+    headers.append('Set-Cookie', 'account_id_v2=100000001; Path=/');
+    headers.append('Set-Cookie', 'account_mid_v2=synthetic-mid; Path=/');
+    headers.append('Set-Cookie', 'cookie_token_v2=v2_synthetic-cookie; Path=/; Max-Age=3600');
+    return Response.json({ retcode: 0, data: { status: 'Confirmed' } }, { headers });
+  };
+  const games: GameUpstream = {
+    gameRoles: async credentials => { assert.equal(credentials.cookieToken, 'v2_synthetic-cookie'); return []; },
+    gameInfo: async () => { throw Error('Unexpected game info request'); },
+    gameSign: async () => { throw Error('Unexpected sign-in request'); }
+  };
+  const h = await harness(t, new FakeUpstream(), config(), games, new WebQrUpstream(1000, transport));
+  const create = await h.api('POST', '/qr-logins', {});
+  assert.equal(create.statusCode, 201); assert.doesNotMatch(create.body, /server-only-ticket/);
+  const path = `/qr-logins/${create.json().data.id}/poll`;
+  const poll = await h.api('POST', path);
+  assert.equal(poll.statusCode, 200); assert.doesNotMatch(poll.body, /v2_synthetic|server-only-ticket/);
+  const { accountId, state } = poll.json().data;
+  assert.equal(state, 'completed');
+  assert.deepEqual(h.accounts.get(accountId).taskKinds, ['game_sign']);
+  assert.equal(h.accounts.get(accountId).autoRefresh, false);
+  assert.equal((await h.api('POST', path)).json().data.accountId, accountId);
+});
+test('web SMS binds with the issued session and does not exchange an app token', async t => {
+  const seen: string[] = [];
+  const transport: typeof fetch = async (input, init) => {
+    const route = new URL(String(input)).pathname;
+    seen.push(route);
+    assert.equal(new Headers(init?.headers).get('x-rpc-client_type'), '4');
+    assert.doesNotMatch(String(init?.body), /13900000001/);
+    if (route.endsWith('createLoginCaptcha')) return Response.json({ retcode: 0, data: { countdown: 60 } });
+    assert.match(route, /\/web\/loginByMobileCaptcha$/);
+    assert.equal(JSON.parse(String(init?.body)).captcha, '012345');
+    const headers = new Headers();
+    headers.append('Set-Cookie', 'account_mid_v2=synthetic-mid; Path=/');
+    headers.append('Set-Cookie', 'cookie_token_v2=v2_synthetic-cookie; Path=/; Max-Age=3600');
+    return Response.json({ retcode: 0, data: { user_info: { aid: '100000001', mid: 'synthetic-mid' } } }, { headers });
+  };
+  const web = new MihoyoUpstream(1000, transport);
+  const fake = new FakeUpstream();
+  fake.sendSms = web.sendSms.bind(web);
+  fake.login = (phone, code, actionType = 'login', device = { id: randomUUID() }, proof) => web.login(phone, code, actionType, device, proof);
+  const games: GameUpstream = {
+    gameRoles: async credentials => { assert.equal(credentials.source, 'web_sms'); return []; },
+    gameInfo: async () => { throw Error('Unexpected game info request'); },
+    gameSign: async () => { throw Error('Unexpected sign-in request'); }
+  };
+  const h = await harness(t, fake, config(), games);
+  const flow = (await h.api('POST', '/login-flows', { phone: '13900000001', countryCode: '+86' })).json().data;
+  assert.equal((await h.api('POST', `/login-flows/${flow.id}/send-sms`)).json().data.state, 'awaiting_sms_code');
+  const response = await h.api('POST', `/login-flows/${flow.id}/submit-code`, { code: '012345' });
+  assert.equal(response.statusCode, 202, response.body);
+  assert.equal(response.json().data.state, 'completed');
+  assert.doesNotMatch(response.body, /v2_synthetic-cookie/);
+  const account = h.accounts.get(response.json().data.accountId);
+  assert.deepEqual(account.taskKinds, ['game_sign']);
+  assert.equal(account.phoneMasked, '139****0001');
+  assert.equal(fake.exchanges.length, 0);
+  assert.equal(seen.length, 2);
+});
 test('account A/B encryption and runs are isolated; success is reconciled and not repeated', async t => {
   const h = await harness(t), a = await h.bind(), b = await h.bind('13900000002');
   const body = { communityIds: [2], taskKinds: ['community_sign'] };
@@ -106,6 +185,115 @@ test('account A/B encryption and runs are isolated; success is reconciled and no
   const missions = await h.api('GET', `/accounts/${a.id}/missions`); assert.equal(missions.json().data.totalPoints, 1030);
   assert.equal((await h.api('GET', '/dashboard')).json().data.todayConfirmedRewardPoints, 60);
   assert.equal((await h.api('GET', `/runs/${ar.id}/events?limit=1`)).json().data.items.length, 1);
+});
+test('community SMS grant preserves a working web session and joins its server schedule', async t => {
+  const h = await harness(t);
+  const credentials: Credentials = { aid: '100000001', mid: 'mid-100000001', stoken: '', ltoken: 'web-ltoken', cookieToken: 'web-cookie', cookieExpiresAt: null, source: 'web_sms' };
+  const webDevice = { id: randomUUID() };
+  const a = h.accounts.bind('13900000001', webDevice, credentials);
+  const schedule = h.accounts.schedule(a.id);
+  h.accounts.patchSchedule(a.id, { enabled: true, hour: 6, minute: 0, version: schedule.version });
+  h.fake.missions = async c => {
+    assert.equal(c.cookieToken, 'web-cookie');
+    const completed = h.fake.signedAccounts.has(c.aid);
+    return { total: completed ? 1030 : 1000, received: completed ? 30 : 0, canGet: 30, states: completed ? [{ mission_id: 58, mission_key: 'continuous_sign', happened_times: 1, process: 1, is_get_award: true }] : [] };
+  };
+  const response = await h.api('POST', '/login-flows', { phone: '13900000001', countryCode: '+86', mode: 'community', targetAccountId: a.id });
+  const { id } = response.json().data;
+  await h.api('POST', `/login-flows/${id}/send-sms`);
+  const login = await h.api('POST', `/login-flows/${id}/submit-code`, { code: '012345' });
+  assert.equal(login.statusCode, 202, login.body);
+  assert.doesNotMatch(login.body, /synthetic|web-cookie/);
+  assert.deepEqual(h.accounts.get(a.id).taskKinds, ['game_sign', 'community_sign']);
+  assert.equal(h.accounts.get(a.id).communitySignSupported, true);
+  assert.equal(h.accounts.schedule(a.id).enabled, true);
+  assert.equal(h.accounts.private(a.id).device.id, webDevice.id);
+  assert.notEqual(h.accounts.private(a.id).communityDevice?.id, webDevice.id);
+  assert.equal(h.fake.exchanges.length, 0);
+  const run = h.worker.create(a.id, { taskKinds: ['community_sign'], communityIds: [2] }, 'scheduled');
+  await h.worker.tick();
+  assert.equal(h.worker.run(run.id).confirmedRewardPoints, 30);
+});
+test('one App SMS verification obtains both credentials and schedules both tasks', async t => {
+  const requests: string[] = [];
+  const user = { aid: '100000001', mid: 'synthetic-mid' };
+  const appToken = 'v2_synthetic-app', gameCookie = 'v2_synthetic-game';
+  let deviceId: string | null = null;
+  const transport: typeof fetch = async (input, init) => {
+    const route = new URL(String(input)).pathname.split('/').at(-1)!;
+    const headers = new Headers(init?.headers);
+    requests.push(route);
+    if (route === 'createLoginCaptcha') {
+      deviceId = headers.get('x-rpc-device_id');
+      return Response.json({ retcode: 0, data: { action_type: 'login', countdown: 60 } });
+    }
+    assert.ok(deviceId);
+    assert.equal(headers.get('x-rpc-device_id'), deviceId);
+    if (route === 'loginByMobileCaptcha') {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.captcha, '012345');
+      return Response.json({ retcode: 0, data: { user_info: user, token: { token: appToken, token_type: 1 } } });
+    }
+    if (route === 'exchange') {
+      assert.equal(init?.method, 'POST');
+      assert.deepEqual(JSON.parse(String(init?.body)), { src_token: { token: appToken, token_type: 1 }, dst_token_type: 4, mid: user.mid });
+      return Response.json({ retcode: 0, data: { user_info: user, token: { token: gameCookie, token_type: 4 }, expire_in_seconds: '172800' } });
+    }
+    assert.equal(route, 'getUserMissionsState');
+    assert.match(headers.get('Cookie')!, /cookie_token_v2=v2_synthetic-game/);
+    return Response.json({ retcode: 0, data: { states: [], total_points: 1000, already_received_points: 0, can_get_points: 30 } });
+  };
+  const upstream = new MihoyoUpstream(1000, transport), fake = new FakeUpstream();
+  fake.sendSms = upstream.sendSms.bind(upstream);
+  fake.login = upstream.login.bind(upstream);
+  fake.exchange = (token, device) => upstream.exchange(token, device!);
+  fake.missions = (credentials, device) => upstream.missions(credentials, device!);
+  const gameRoles: GameUpstream['gameRoles'] = async (credentials, device) => {
+    assert.equal(device.id, deviceId);
+    assert.match(workingCookie(credentials), /cookie_token_v2=v2_synthetic-game/);
+    return [];
+  };
+  const h = await harness(t, fake, config(), { gameRoles, gameInfo: async () => { throw Error('Unexpected game check'); }, gameSign: async () => { throw Error('Unexpected write'); } });
+  const flow = (await h.api('POST', '/login-flows', { phone: '13900000001', countryCode: '+86', mode: 'community' })).json().data;
+  await h.api('POST', '/login-flows/' + flow.id + '/send-sms');
+  const done = await h.api('POST', '/login-flows/' + flow.id + '/submit-code', { code: '012345' });
+  assert.equal(done.statusCode, 202, done.body);
+  assert.equal(done.json().data.state, 'completed');
+  assert.doesNotMatch(done.body, /v2_synthetic/);
+  const accountId = done.json().data.accountId;
+  const account = h.accounts.get(accountId);
+  assert.deepEqual(account.taskKinds, ['community_sign', 'game_sign']);
+  assert.equal(account.communitySignSupported, true);
+  assert.equal(account.credential.expirySource, 'exchange_expires_in');
+  assert.equal(h.accounts.schedule(accountId).enabled, true);
+  assert.deepEqual(requests, ['createLoginCaptcha', 'loginByMobileCaptcha', 'exchange', 'getUserMissionsState']);
+  fake.missions = async credentials => {
+    assert.equal(credentials.cookieToken, gameCookie);
+    const signed = fake.signedAccounts.has(user.aid);
+    return { total: signed ? 1030 : 1000, received: signed ? 30 : 0, canGet: 30, states: signed ? [{ mission_id: 58, mission_key: 'continuous_sign', happened_times: 1, process: 1, is_get_award: true }] : [] };
+  };
+  const run = h.worker.create(accountId, { communityIds: [2], taskKinds: account.taskKinds }, 'scheduled');
+  await h.worker.tick();
+  assert.equal(h.worker.run(run.id).confirmedRewardPoints, 30);
+});
+test('daily check-in still runs when the official task record only appears after completion', async t => {
+  const h = await harness(t), a = await h.bind();
+  const missions = h.fake.missions.bind(h.fake);
+  h.fake.missions = async credentials => {
+    const state = await missions(credentials);
+    if (!h.fake.signedAccounts.has(credentials.aid)) state.states = [];
+    return state;
+  };
+  const response = await h.api('POST', `/accounts/${a.id}/runs`, { communityIds: [2], taskKinds: ['community_sign'] });
+  assert.equal(response.statusCode, 202, response.body);
+  await h.worker.tick();
+  const run = h.worker.run(response.json().data.id);
+  assert.equal(run.steps[0]?.state, 'succeeded');
+  assert.equal(run.confirmedRewardPoints, 30);
+  assert.equal(h.fake.signCalls.length, 1);
+  const snapshot = (await h.api('GET', `/accounts/${a.id}/missions`)).json().data;
+  assert.equal(snapshot.missions[0].key, 'continuous_sign');
+  assert.equal(snapshot.missions[0].rewardClaimed, true);
 });
 test('unknown write result never retries blindly, even on explicit retry', async t => {
   const h = await harness(t), a = await h.bind(); h.fake.unknownWrite = true;
@@ -273,7 +461,7 @@ test('cancel during role discovery prevents writes; cross-midnight game writes s
   assert.equal(r.state, 'outcome_unknown'); assert.deepEqual(r.steps[0]!.rewards, []); assert.equal(h.games.snapshot(h.a.id).stale, true); assert.equal(h.gamesFake.calls.length, 1);
 });
 
-test('all 40 contract operations have been exercised with schema-valid HTTP responses', () => {
+test('all contract operations have been exercised with schema-valid HTTP responses', () => {
   const expected = Object.values(spec.paths).flatMap((m: any) => Object.values(m).map((o: any) => o.operationId));
   assert.deepEqual(expected.filter((id: string) => !observedOperations.has(id)), []);
 });

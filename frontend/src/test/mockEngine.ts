@@ -78,7 +78,7 @@ export const MOCK_PRESETS: MockPresetMeta[] = [
     id: 'setup-required',
     label: '未初始化实例 (setup-required)',
     category: '基础与会话',
-    description: '模拟首次部署尚未创建管理员，需输入 X-Setup-Token 完成初始化后再登录'
+    description: '模拟首次部署尚未创建管理员，可设置账号密码后登录'
   },
   {
     id: 'session-expired',
@@ -593,14 +593,6 @@ export async function executeMockRequest<T>(input: MockRequestInput): Promise<{ 
         throw new MockHttpError(409, {
           code: 'ALREADY_INITIALIZED',
           message: '当前实例已完成初始化，请直接登录面板',
-          retryable: false
-        });
-      }
-      const setupToken = headers['x-setup-token'] || headers['X-Setup-Token'];
-      if (!setupToken || setupToken.trim().length < 4 || setupToken === 'invalid-token') {
-        throw new MockHttpError(403, {
-          code: 'SETUP_TOKEN_INVALID',
-          message: '部署初始化令牌 (X-Setup-Token) 无效，请核对服务端环境变量配置',
           retryable: false
         });
       }

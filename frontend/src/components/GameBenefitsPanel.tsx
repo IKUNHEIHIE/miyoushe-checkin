@@ -40,7 +40,7 @@ export function GameBenefitsPanel({ accountId, enabled, selectedIds, busy, onEna
   return <section className="panel-card mb-6" id="game-benefits" aria-labelledby="game-benefits-title">
     <div className="panel-header">
       <div><h2 className="panel-title" id="game-benefits-title"><Gift size={18} /> 签到福利 · 游戏奖励</h2>
-        <p className="panel-desc">原神、星穹铁道、绝区零等游戏的每日签到福利。奖励按游戏角色记录，可与米游币签到同时执行。</p></div>
+        <p className="panel-desc">领取各游戏角色的每日签到奖励。</p></div>
       <button type="button" className="btn btn-secondary btn-sm" disabled={refreshing || busy} onClick={() => void refresh()}><RefreshCw size={14} className={refreshing ? 'spin' : ''} />{refreshing ? '正在查询角色…' : '刷新游戏角色'}</button>
     </div>
     {error && <div className="alert-banner alert-danger mb-3" role="alert">{error}</div>}
@@ -63,6 +63,6 @@ export function GameBenefitsPanel({ accountId, enabled, selectedIds, busy, onEna
       <button type="button" className="btn btn-secondary" disabled={busy} onClick={onSave}><Save size={14} />保存签到设置</button>
       <button type="button" className="btn btn-primary" disabled={busy || !enabled} onClick={onSign}><Play size={14} />保存并立即签到福利</button>
     </div>
-    <p className="text-xs text-muted mt-3">需要每日自动签到时，请在下方开启该账号的每日计划。遇到人机验证会暂停，等待你手动完成。</p>
+    <p className="text-xs text-muted mt-3">保存后，回到签到首页即可开启自动签到。</p>
   </section>;
 }

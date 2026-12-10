@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   RefreshCw,
@@ -8,11 +8,8 @@ import {
   Play,
   Save,
   Clock,
-  Coins,
-  Calendar,
-  CheckCircle2,
-  AlertTriangle,
-  Info
+  Trash2,
+  AlertTriangle
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
 import { useApp } from '../context/AppContext';
@@ -39,12 +36,14 @@ import {
 export const AccountDetailPage: React.FC = () => {
   const { accountId } = useParams<{ accountId: string }>();
   const navigate = useNavigate();
+  const { hash } = useLocation();
   const {
     capabilities,
     openReloginAccount,
     enqueueChallenge,
     pushToast,
-    accountsVersionTrigger
+    accountsVersionTrigger,
+    triggerAccountsRefresh
   } = useApp();
 
   const [account, setAccount] = useState<Account | null>(null);
@@ -83,6 +82,11 @@ export const AccountDetailPage: React.FC = () => {
   const [credOpBusy, setCredOpBusy] = useState<CredentialOperationKind | null>(null);
   const [startingRun, setStartingRun] = useState(false);
   const [nowMs, setNowMs] = useState(() => getNowMs());
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const deleteKey = useRef<string | undefined>(undefined);
+  const coinsPanelRef = useRef<HTMLDetailsElement>(null);
 
   const refreshMissionsKeyRef = useRef<string>(generateIdempotencyKey());
   const createRunKeyRef = useRef<string>(generateIdempotencyKey());
@@ -91,6 +95,23 @@ export const AccountDetailPage: React.FC = () => {
     const t = setInterval(() => setNowMs(getNowMs()), 2000);
     return () => clearInterval(t);
   }, []);
+
+  const displayedAccountId = account?.id;
+  useEffect(() => {
+    if (displayedAccountId && hash === '#game-benefits') {
+      document.getElementById('game-benefits')?.scrollIntoView?.({ block: 'start' });
+    }
+    if (displayedAccountId && hash === '#myb' && coinsPanelRef.current) {
+      coinsPanelRef.current.open = true;
+      coinsPanelRef.current.scrollIntoView?.({ block: 'start' });
+    }
+  }, [displayedAccountId, hash]);
+
+  useEffect(() => {
+    setDeleteOpen(false);
+    setDeleteError('');
+    deleteKey.current = undefined;
+  }, [accountId]);
 
   const syncAccountToDraft = useCallback((acc: Account) => {
     setAccount(acc);
@@ -269,8 +290,8 @@ export const AccountDetailPage: React.FC = () => {
       setMissions(res.data);
       pushToast({
         type: 'success',
-        title: '米游币任务快照已刷新',
-        message: '已从官方接口同步最新米游币余额与社区任务完成状态。'
+        title: '米游币已刷新',
+        message: '已同步官方余额和任务进度。'
       });
     } catch (err) {
       refreshMissionsKeyRef.current = generateIdempotencyKey();
@@ -341,10 +362,10 @@ export const AccountDetailPage: React.FC = () => {
       setScheduleConflict(null);
       pushToast({
         type: 'success',
-        title: '每日定时计划已更新',
+        title: '自动签到设置已保存',
         message: res.data.enabled
-          ? `已设置每日 ${formatPadTwo(res.data.hour)}:${formatPadTwo(res.data.minute)} (Asia/Shanghai，含 0–10 分钟错峰窗口)。`
-          : '已关闭该账号的每日定时计划。'
+          ? `每天北京时间 ${formatPadTwo(res.data.hour)}:${formatPadTwo(res.data.minute)} 后签到。`
+          : '已关闭该账号的自动签到。'
       });
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -366,13 +387,33 @@ export const AccountDetailPage: React.FC = () => {
     }
   };
 
-  const handleImmediateRun = async () => {
+  const confirmDelete = async () => {
+    if (!account || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      deleteKey.current ??= generateIdempotencyKey();
+      await apiClient.deleteAccount(account.id, deleteKey.current);
+      triggerAccountsRefresh();
+      pushToast({ type: 'success', title: '已从面板删除账号' });
+      navigate('/', { replace: true });
+    } catch (failure) {
+      if (failure instanceof ApiClientError) {
+        if (failure.code !== 'NETWORK_ERROR' && failure.code !== 'UPSTREAM_OUTCOME_UNKNOWN') deleteKey.current = undefined;
+        setDeleteError(failure.code === 'ACCOUNT_BUSY' ? '该账号还有未结束的操作，结束后再试。' : failure.message);
+      } else setDeleteError('删除失败，请重试。');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleImmediateRun = async (communityOnly = false) => {
     if (!account || startingRun) return;
     setStartingRun(true);
     try {
       const res = await apiClient.createAccountRun(
         account.id,
-        {
+        communityOnly ? { communityIds: account.communityIds, taskKinds: ['community_sign'], gameRoleIds: [] } : {
           communityIds: communityIdsDraft.length > 0 ? communityIdsDraft : [2],
           taskKinds: taskKindsDraft.length > 0 ? taskKindsDraft : ['community_sign'],
           gameRoleIds: gameRoleIdsDraft
@@ -483,53 +524,44 @@ export const AccountDetailPage: React.FC = () => {
       requiresExplicitOptIn: false
     }
   ];
+  const canSubmitCommunitySign = account.communitySignSupported !== false;
+  const shanghaiDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(nowMs);
+  const hasTodayMissions = !!missions?.fetchedAt && missions.businessDate === shanghaiDate;
+  const dailySign = hasTodayMissions ? missions?.missions.find(m => m.kind === 'community_sign') : undefined;
+  const dailySignStatus = !hasTodayMissions ? '待查询' : dailySign?.rewardClaimed ? '已打卡' : dailySign?.completed ? '待领奖' : '今日未确认';
+  const accountBusy = !!account.activeRunId || !!account.activeCredentialOperationId;
+  const canStartCoinSign = canSubmitCommunitySign && account.taskKinds.includes('community_sign') && account.enabled && account.status === 'active' && !accountBusy;
 
   return (
     <div className="page-container">
       <div className="mb-3">
-        <Link to="/accounts" className="btn btn-ghost btn-sm">
-          <ArrowLeft size={15} /> 返回账号列表
+        <Link to="/" className="btn btn-ghost btn-sm">
+          <ArrowLeft size={15} /> 返回签到首页
         </Link>
       </div>
 
-      {/* Top Account Header */}
-      <div className="page-header">
+      <header className="page-header">
         <div>
-          <div className="eyebrow-row">
-            <span className={`badge badge-status-${account.status}`}>
-              登录状态：{ACCOUNT_STATUS_LABELS[account.status]}
-            </span>
-            <span className={`badge ${account.enabled ? 'badge-cobalt' : 'badge-slate'}`}>
-              自动调度：{account.enabled ? '已开启' : '已暂停（不影响登录态）'}
-            </span>
-            <span className="badge badge-slate mono">v{account.version}</span>
-          </div>
-          <h1 className="page-title">{account.nickname}</h1>
-          <p className="page-subtitle mono">
-            脱敏手机号：{account.phoneMasked} · 米游社通行证 ID (aid)：{account.uid}
-          </p>
+          <h1 className="page-title">{account.remark || account.nickname}</h1>
+          <p className="page-subtitle">{account.phoneMasked} · {account.enabled ? ACCOUNT_STATUS_LABELS[account.status] : '账号已停用'}</p>
         </div>
-
         <div className="button-row">
           <button
             type="button"
-            className="btn btn-secondary"
-            disabled={startingRun}
-            onClick={() => void loadAll()}
-          >
-            <RefreshCw size={15} /> 刷新页面数据
-          </button>
-          <button
-            type="button"
             className="btn btn-primary"
-            disabled={startingRun}
+            disabled={startingRun || !account.enabled || account.status !== 'active' || !!account.activeRunId || !!account.activeCredentialOperationId}
             onClick={() => void handleImmediateRun()}
           >
-            <Play size={16} />
-            {startingRun ? '正在提交签到任务...' : '立即执行选定任务'}
+            <Play size={16} /> {startingRun ? '正在提交…' : '立即签到'}
+          </button>
+          <button type="button" className="btn btn-danger-outline" onClick={() => {
+            setDeleteError('');
+            setDeleteOpen(true);
+          }}>
+            <Trash2 size={16} /> 删除账号
           </button>
         </div>
-      </div>
+      </header>
 
       {/* Recovery Banner if Active Operation or Run Requires Human Verification */}
       {((activeCredOp && activeCredOp.state === 'awaiting_verification' && activeCredOp.challengeId) ||
@@ -538,11 +570,7 @@ export const AccountDetailPage: React.FC = () => {
           <ShieldAlert size={20} />
           <div className="flex-1">
             <strong>当前账号有正在等待人工验证的操作</strong>
-            <p>
-              {activeCredOp?.state === 'awaiting_verification'
-                ? `凭据操作 (${activeCredOp.kind === 'check' ? '检查登录状态' : '重新获取工作 Cookie'}) 暂停等待你手动完成极验验证。`
-                : `社区签到任务 (${activeRun?.id.slice(0, 8)}...) 暂停等待你手动完成极验验证。`}
-            </p>
+            <p>完成验证后，面板会继续处理。</p>
           </div>
           <button
             type="button"
@@ -568,9 +596,9 @@ export const AccountDetailPage: React.FC = () => {
         <div className="alert-banner alert-danger mb-5" role="alert">
           <KeyRound size={20} />
           <div className="flex-1">
-            <strong>该账号根凭据已失效 (status = reauth_required)</strong>
+            <strong>登录已失效</strong>
             <p>
-              系统已停止对该账号的自动连续重试。你可以先尝试点击「重新获取工作 Cookie」，或直接点击「重新登录账号」通过短信验证更新根凭据。
+              重新登录后即可继续签到。
             </p>
           </div>
           <button
@@ -583,102 +611,84 @@ export const AccountDetailPage: React.FC = () => {
         </div>
       )}
 
-      {/* SECTION 1: Credential Status & Operations */}
-      <section className="panel-card mb-6">
+      {/* SECTION 4: Daily Schedule (Fixed Asia/Shanghai + 0-10m Jitter) */}
+      <section className="panel-card mb-4">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">凭据状态与有效期核对</h2>
-            <p className="panel-desc">
-              严格区分工作 Cookie 本地保存期限与根凭据有效期；
-              {capabilities?.rootCredentialRenewal === false && (
-                <strong>当前不支持根凭据长期自动续期，不承诺永久登录或永不掉号。</strong>
-              )}
-            </p>
-          </div>
-          <div className="button-row">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={credOpBusy !== null}
-              onClick={() => void handleStartCredOp('check')}
-            >
-              <RefreshCw size={14} className={credOpBusy === 'check' ? 'spin' : ''} />
-              检查登录状态
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={credOpBusy !== null}
-              onClick={() => void handleStartCredOp('refresh_cookie')}
-            >
-              <RefreshCw size={14} className={credOpBusy === 'refresh_cookie' ? 'spin' : ''} />
-              重新获取工作 Cookie
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => openReloginAccount(account)}
-            >
-              <KeyRound size={14} /> 重新登录
-            </button>
+            <h2 className="panel-title">自动签到时间</h2>
+            <p className="panel-desc">开启后，每天在所选时间起 10 分钟内签到。</p>
           </div>
         </div>
 
-        <div className="telemetry-grid">
-          <div className="telemetry-item">
-            <span className="telemetry-label">工作凭据状态</span>
-            <span className="telemetry-value">
-              {CREDENTIAL_STATUS_LABELS[account.credential.status]}
-            </span>
+        {scheduleConflict && (
+          <div className="alert-banner alert-warning mb-4" role="alert">
+            <AlertTriangle size={18} />
+            <div>
+              <strong>检测到计划版本冲突 (409 VERSION_CONFLICT)</strong>
+              <p>
+                服务端计划已更新至 <code>v{scheduleConflict.latestServerSchedule.version}</code>（最新时间：
+                {formatPadTwo(scheduleConflict.latestServerSchedule.hour)}:
+                {formatPadTwo(scheduleConflict.latestServerSchedule.minute)}）。请确认是否覆盖提交：
+              </p>
+              <div className="button-row mt-2">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() =>
+                    void handleSaveSchedule(scheduleConflict.latestServerSchedule.version)
+                  }
+                >
+                  确认在最新 v{scheduleConflict.latestServerSchedule.version} 上保存修改
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    syncScheduleToDraft(scheduleConflict.latestServerSchedule);
+                    setScheduleConflict(null);
+                  }}
+                >
+                  采用服务端最新计划
+                </button>
+              </div>
+            </div>
           </div>
+        )}
 
-          <div className="telemetry-item">
-            <span className="telemetry-label">最近检查时间（注：不是最后续期时间）</span>
-            <span className="telemetry-value mono">
-              {formatShanghaiDateTime(account.credential.lastCheckedAt)}
-            </span>
-          </div>
+        {schedule && (
+          <div className="form-stack">
+            <div className="time-picker-row">
+              <label className="checkbox-inline">
+                <input type="checkbox" checked={schedEnabledDraft}
+                  onChange={event => setSchedEnabledDraft(event.target.checked)} />
+                开启自动签到
+              </label>
+              <div className="form-group">
+                <label htmlFor="account-sign-time" className="form-label">每天签到时间（北京时间）</label>
+                <input id="account-sign-time" type="time" className="form-input"
+                  value={`${formatPadTwo(schedHourDraft)}:${formatPadTwo(schedMinuteDraft)}`}
+                  onChange={event => {
+                    const value = event.target.value;
+                    if (!value) return;
+                    const [hour, minute] = value.split(':').map(Number);
+                    setSchedHourDraft(hour!);
+                    setSchedMinuteDraft(minute!);
+                  }} />
+              </div>
+            </div>
+            {schedule.nextRunAt && <p className="form-hint">下次签到：{formatShanghaiDateTime(schedule.nextRunAt)}</p>}
 
-          <div className="telemetry-item">
-            <span className="telemetry-label">Cookie 保存期限（可能提前失效）</span>
-            <span className="telemetry-value mono">
-              {account.credential.cookieStorageExpiresAt ? (
-                <>
-                  <Clock size={13} style={{ display: 'inline', marginRight: 4 }} />
-                  剩余 {formatRemainingDuration(account.credential.cookieStorageExpiresAt, nowMs)}
-                  <div className="text-xs text-muted mt-1">
-                    到期时间：{formatShanghaiDateTime(account.credential.cookieStorageExpiresAt)}（来源：
-                    {account.credential.expirySource}，服务端可能提前使 Cookie 失效）
-                  </div>
-                </>
-              ) : (
-                '无有效保存期限'
-              )}
-            </span>
-          </div>
-
-          <div className="telemetry-item">
-            <span className="telemetry-label">根凭据 (stoken_v2) 有效期</span>
-            <span className="telemetry-value">
-              {account.credential.rootExpiresAt ? (
-                formatShanghaiDateTime(account.credential.rootExpiresAt)
-              ) : (
-                <strong>根凭据有效期未知（不计算虚假剩余天数）</strong>
-              )}
-            </span>
-          </div>
-        </div>
-
-        {activeCredOp && (
-          <div className="subtle-info-strip mt-3">
-            <span>
-              最近凭据操作 (<code>{activeCredOp.id.slice(0, 8)}...</code>)：类型{' '}
-              <strong>
-                {activeCredOp.kind === 'check' ? '检查登录状态' : '重新获取工作 Cookie'}
-              </strong>{' '}
-              · 状态 <code>{activeCredOp.state}</code>
-              {activeCredOp.error ? ` · 错误：${activeCredOp.error.message}` : ''}
-            </span>
+            <div className="form-actions-row">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={savingSchedule}
+                onClick={() => void handleSaveSchedule()}
+              >
+                <Save size={15} />
+                {savingSchedule ? '正在保存…' : '保存时间'}
+              </button>
+            </div>
           </div>
         )}
       </section>
@@ -695,186 +705,14 @@ export const AccountDetailPage: React.FC = () => {
         onSign={() => void handleImmediateGameRun()}
       />
 
-      {/* SECTION 2: Miyoushe Coin Balance & Mission Snapshot */}
-      <section className="panel-card mb-6">
-        <div className="panel-header">
-          <div>
-            <div className="eyebrow-row">
-              <span className={`badge ${missions?.stale ? 'badge-amber' : 'badge-jade'}`}>
-                {missions?.stale ? '快照待刷新 (stale=true)' : '最新任务快照 (stale=false)'}
-              </span>
-              <span className="badge badge-slate mono">
-                快照获取时间：{missions?.fetchedAt ? formatShanghaiDateTime(missions.fetchedAt) : '尚未获取'}
-              </span>
-            </div>
-            <h2 className="panel-title">米游币余额与社区任务快照</h2>
-            <p className="panel-desc">
-              进入页面默认读取本地缓存快照，不自动请求官方接口；点击右侧「刷新任务」才向官方查询最新进度。
-            </p>
-          </div>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={refreshingMissions}
-            onClick={() => void handleRefreshMissions()}
-          >
-            <RefreshCw size={14} className={refreshingMissions ? 'spin' : ''} />
-            {refreshingMissions ? '正在从官方查询...' : '刷新任务'}
-          </button>
-        </div>
-
-        {missionsError && (
-          <div className="alert-banner alert-danger mb-4" role="alert">
-            <ShieldAlert size={18} />
-            <div className="flex-1">
-              <strong>刷新任务快照失败 ({missionsError.code})</strong>
-              <p>{missionsError.message}</p>
-            </div>
-            {missionsError.code === 'ACCOUNT_REAUTH_REQUIRED' && (
-              <div className="button-row">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void handleStartCredOp('refresh_cookie')}
-                >
-                  尝试重新获取工作 Cookie
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => openReloginAccount(account)}
-                >
-                  重新登录账号
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {missions?.warnings && missions.warnings.length > 0 && (
-          <div className="alert-banner alert-warning mb-4">
-            <AlertTriangle size={18} />
-            <div>
-              <strong>快照提示</strong>
-              <p>{missions.warnings.join('；')}</p>
-            </div>
-          </div>
-        )}
-
-        <div className="metric-grid metric-grid-3 mb-4">
-          <div className="metric-card">
-            <div className="metric-header">
-              <span className="metric-label">当前米游币总余额</span>
-              <Coins size={16} className="text-cobalt" />
-            </div>
-            <div className="metric-value mono" data-testid="mission-total-points">
-              {missions?.totalPoints !== null && missions?.totalPoints !== undefined
-                ? `${missions.totalPoints} 米游币`
-                : '尚未获取'}
-            </div>
-            <div className="metric-foot">首次未知余额绝不伪造显示为 0</div>
-          </div>
-
-          <div className="metric-card">
-            <div className="metric-header">
-              <span className="metric-label">今日已获取米游币</span>
-              <CheckCircle2 size={16} className="text-jade" />
-            </div>
-            <div className="metric-value mono" data-testid="mission-today-points">
-              {missions?.todayReceivedPoints !== null && missions?.todayReceivedPoints !== undefined
-                ? `${missions.todayReceivedPoints} 米游币`
-                : '尚未获取'}
-            </div>
-            <div className="metric-foot">业务日期：{missions?.businessDate ?? '2026-10-23'}</div>
-          </div>
-
-          <div className="metric-card">
-            <div className="metric-header">
-              <span className="metric-label">上游 can_get_points 参考值</span>
-              <Info size={16} className="text-muted" />
-            </div>
-            <div className="metric-value mono" data-testid="mission-can-get-points">
-              {missions?.upstreamCanGetPoints !== null &&
-              missions?.upstreamCanGetPoints !== undefined
-                ? `${missions.upstreamCanGetPoints}`
-                : '尚未获取'}
-            </div>
-            <div className="metric-foot">
-              仅作上游字段参考，不直接代表所有任务剩余奖励总和
-            </div>
-          </div>
-        </div>
-
-        {missions && missions.missions.length > 0 ? (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>任务名称</th>
-                  <th>上游 Mission ID / Key</th>
-                  <th>进度</th>
-                  <th>状态与到账核对</th>
-                  <th>奖励米游币</th>
-                  <th>能力可执行性</th>
-                </tr>
-              </thead>
-              <tbody>
-                {missions.missions.map((m) => (
-                  <tr key={m.id}>
-                    <td>
-                      <strong>{m.label}</strong>
-                    </td>
-                    <td className="mono text-xs">
-                      {m.upstreamMissionId ?? '—'} / {m.key}
-                    </td>
-                    <td className="mono">
-                      {m.progress} / {m.target ?? 1}
-                    </td>
-                    <td>
-                      <span className={`badge ${m.completed ? 'badge-jade' : 'badge-slate'}`}>
-                        {m.completed
-                          ? m.rewardClaimed
-                            ? '已完成 · 奖励已到账'
-                            : '已完成 · 待领奖'
-                          : '未完成'}
-                      </span>
-                    </td>
-                    <td className="mono">
-                      {m.rewardPoints !== null ? `+${m.rewardPoints}` : '未知'}
-                    </td>
-                    <td>
-                      {m.executable ? (
-                        <span className="badge badge-cobalt">已适配可执行</span>
-                      ) : (
-                        <span className="badge badge-slate">
-                          待适配 ({m.blockedReason || '暂未开放'})
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="empty-inline">
-            <Info size={16} />
-            <span>
-              当前尚无任务明细快照（注意：缺少 <code>mission_id=58</code> 不能等同于“今日已签到”，请点击「刷新任务」或发起签到后由后端核对）。
-            </span>
-          </div>
-        )}
-      </section>
-
-      {/* Two-Column Section: Task Preferences & Daily Schedule */}
-      <div className="dashboard-columns">
-        {/* SECTION 3: Capabilities-Driven Preferences & Account Settings */}
-        <section className="panel-card">
+      <details className="panel-card mb-4 account-disclosure">
+        <summary>高级账号设置</summary>
+        <div className="account-disclosure-body">
           <div className="panel-header">
             <div>
-              <h2 className="panel-title">任务偏好与账号配置 (v{account.version})</h2>
+
               <p className="panel-desc">
-                严格按实例能力目录 (<code>/capabilities</code>) 控制可选社区与任务；未验证适配器标记为「待适配」并禁用。
+                修改备注、启停账号或选择社区签到项目。
               </p>
             </div>
           </div>
@@ -973,17 +811,18 @@ export const AccountDetailPage: React.FC = () => {
               <div className="capability-list">
                 {tasksList.map((t) => {
                   const checked = taskKindsDraft.includes(t.kind);
+                  const executable = t.executable && (t.kind !== 'community_sign' || canSubmitCommunitySign);
                   return (
                     <label
                       key={t.kind}
-                      className={`capability-option ${!t.executable ? 'capability-disabled' : ''}`}
+                      className={`capability-option ${!executable ? 'capability-disabled' : ''}`}
                     >
                       <div className="cap-opt-left">
                         <input
                           type="checkbox"
                           checked={checked}
-                          disabled={!t.executable}
-                          onChange={() => toggleTaskDraft(t.kind, t.executable)}
+                          disabled={!executable}
+                          onChange={() => toggleTaskDraft(t.kind, executable)}
                         />
                         <div>
                           <strong>{t.label}</strong>{' '}
@@ -997,10 +836,10 @@ export const AccountDetailPage: React.FC = () => {
                         </div>
                       </div>
                       <div className="cap-opt-right">
-                        {t.executable ? (
+                        {executable ? (
                           <span className="badge badge-jade">{t.verification === 'verified' ? '已实测可用' : '已适配'}</span>
                         ) : (
-                          <span className="badge badge-slate">待适配禁用</span>
+                          <span className="badge badge-slate">{t.executable ? '当前登录方式不可用' : '待适配禁用'}</span>
                         )}
                       </div>
                     </label>
@@ -1041,159 +880,228 @@ export const AccountDetailPage: React.FC = () => {
               </button>
             </div>
           </div>
-        </section>
+        </div>
+      </details>
 
-        {/* SECTION 4: Daily Schedule (Fixed Asia/Shanghai + 0-10m Jitter) */}
-        <section className="panel-card">
+      <details id="myb" ref={coinsPanelRef} className="panel-card mb-4 account-disclosure">
+        <summary>米游币与社区任务</summary>
+        <div className="account-disclosure-body">
           <div className="panel-header">
-            <div>
-              <h2 className="panel-title">每日定时计划 (v{schedule?.version ?? 1})</h2>
-              <p className="panel-desc">
-                新账号默认关闭计划。使用直观的时/分选择器，固定上海时区 (<code>Asia/Shanghai</code>)，自动附带 0–10 分钟随机错峰窗口。
-              </p>
+            <p className="panel-desc">
+              {missions?.fetchedAt
+                ? `上次查询 ${formatShanghaiDateTime(missions.fetchedAt)}${missions.stale ? ' · 可刷新' : ''}`
+                : '刷新任务可查询官方余额和今日进度。'}
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={refreshingMissions || accountBusy}
+              onClick={() => void handleRefreshMissions()}
+            >
+              <RefreshCw size={14} className={refreshingMissions ? 'spin' : ''} />
+              {refreshingMissions ? '正在查询…' : '刷新任务'}
+            </button>
+          </div>
+
+          {missionsError && (
+            <div className="alert-banner alert-danger mb-4" role="alert">
+              <ShieldAlert size={18} />
+              <div className="flex-1">
+                <strong>米游币查询失败</strong>
+                <p>{missionsError.message}</p>
+              </div>
+              {missionsError.code === 'ACCOUNT_REAUTH_REQUIRED' && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => openReloginAccount(account)}>
+                  重新登录
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="metric-grid metric-grid-3 mb-4">
+            <div className="metric-card">
+              <span className="metric-label">米游币余额</span>
+              <div className="metric-value mono" data-testid="mission-total-points">
+                {missions?.totalPoints != null ? `${missions.totalPoints} 米游币` : '尚未获取'}
+              </div>
+            </div>
+            <div className="metric-card">
+              <span className="metric-label">今日已获得</span>
+              <div className="metric-value mono" data-testid="mission-today-points">
+                {hasTodayMissions && missions?.todayReceivedPoints != null ? `${missions.todayReceivedPoints} 米游币` : '尚未获取'}
+              </div>
+            </div>
+            <div className="metric-card">
+              <span className="metric-label">社区签到</span>
+              <div className="metric-value" data-testid="mission-sign-status">{dailySignStatus}</div>
             </div>
           </div>
 
-          {scheduleConflict && (
-            <div className="alert-banner alert-warning mb-4" role="alert">
-              <AlertTriangle size={18} />
-              <div>
-                <strong>检测到计划版本冲突 (409 VERSION_CONFLICT)</strong>
-                <p>
-                  服务端计划已更新至 <code>v{scheduleConflict.latestServerSchedule.version}</code>（最新时间：
-                  {formatPadTwo(scheduleConflict.latestServerSchedule.hour)}:
-                  {formatPadTwo(scheduleConflict.latestServerSchedule.minute)}）。请确认是否覆盖提交：
-                </p>
-                <div className="button-row mt-2">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() =>
-                      void handleSaveSchedule(scheduleConflict.latestServerSchedule.version)
-                    }
-                  >
-                    确认在最新 v{scheduleConflict.latestServerSchedule.version} 上保存修改
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      syncScheduleToDraft(scheduleConflict.latestServerSchedule);
-                      setScheduleConflict(null);
-                    }}
-                  >
-                    采用服务端最新计划
-                  </button>
-                </div>
-              </div>
+          {canStartCoinSign && !dailySign?.completed && !dailySign?.rewardClaimed && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm mb-3"
+              disabled={startingRun || refreshingMissions}
+              onClick={() => void handleImmediateRun(true)}
+            >
+              <Play size={14} /> {startingRun ? '正在提交…' : '立即打卡领米游币'}
+            </button>
+          )}
+          {(!canSubmitCommunitySign || account.status === 'reauth_required') && (
+            <div className="button-row mb-3">
+              <button type="button" className="btn btn-secondary btn-sm" disabled={accountBusy} onClick={() => openReloginAccount(account, true)}>
+                <KeyRound size={14} /> 授权米游币打卡
+              </button>
             </div>
           )}
+          {canStartCoinSign && <p className="form-hint mb-3">{schedule?.enabled ? '米游币打卡已加入每日服务器计划。' : '在上方开启「每日计划」，即可由服务器自动打卡。'}</p>}
+          {dailySignStatus === '待领奖' && <p className="form-hint mb-3">可到米游社 App → 我的 → 米游币查看奖励。</p>}
+          {hasTodayMissions && !!missions?.missions.length && (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead><tr><th scope="col">任务</th><th scope="col">进度</th></tr></thead>
+                <tbody>
+                  {missions.missions.map(m => (
+                    <tr key={m.id}>
+                      <td>{m.label}</td>
+                      <td>
+                        <span className={`badge ${m.rewardClaimed ? 'badge-jade' : 'badge-slate'}`}>
+                          {m.rewardClaimed ? '已领取' : m.completed ? '待领取' : '待完成'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </details>
 
-          {schedule && (
-            <div className="form-stack">
-              <div className="telemetry-grid">
-                <div className="telemetry-item">
-                  <span className="telemetry-label">固定调度时区</span>
-                  <span className="telemetry-value mono">{schedule.timezone} (北京时间)</span>
-                </div>
-                <div className="telemetry-item">
-                  <span className="telemetry-label">随机错峰窗口</span>
-                  <span className="telemetry-value mono">
-                    0 – {schedule.jitterMaxMinutes} 分钟 (防整点并发峰值)
-                  </span>
-                </div>
-                <div className="telemetry-item">
-                  <span className="telemetry-label">下次预计触发时间 (nextRunAt)</span>
-                  <span className="telemetry-value mono">
-                    {schedule.nextRunAt
-                      ? formatShanghaiDateTime(schedule.nextRunAt)
-                      : '暂无排期 (nextRunAt = null)'}
-                  </span>
-                </div>
-              </div>
+      <details className="panel-card mb-4 account-disclosure">
+        <summary>登录状态与诊断</summary>
+        <div className="account-disclosure-body">
+          <div className="panel-header">
+            <div>
 
-              {!schedule.nextRunAt && (
-                <div className="subtle-info-strip">
-                  <span>
-                    说明：当每日计划未开启、账号被暂停自动调度，或在系统设置中开启了「全局暂停调度」时，实际{' '}
-                    <code>nextRunAt</code> 为 <code>null</code>，但你设定的时/分参数仍会完整保留。
-                  </span>
-                </div>
-              )}
+              <p className="panel-desc">
+                严格区分工作 Cookie 本地保存期限与根凭据有效期；
+                {capabilities?.rootCredentialRenewal === false && (
+                  <strong>当前不支持根凭据长期自动续期，不承诺永久登录或永不掉号。</strong>
+                )}
+              </p>
+            </div>
+            <div className="button-row">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={credOpBusy !== null}
+                onClick={() => void handleStartCredOp('check')}
+              >
+                <RefreshCw size={14} className={credOpBusy === 'check' ? 'spin' : ''} />
+                检查登录状态
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={credOpBusy !== null}
+                onClick={() => void handleStartCredOp('refresh_cookie')}
+              >
+                <RefreshCw size={14} className={credOpBusy === 'refresh_cookie' ? 'spin' : ''} />
+                重新获取工作 Cookie
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => openReloginAccount(account)}
+              >
+                <KeyRound size={14} /> 重新登录
+              </button>
+            </div>
+          </div>
 
-              <div className="form-group">
-                <label className="checkbox-inline">
-                  <input
-                    type="checkbox"
-                    checked={schedEnabledDraft}
-                    onChange={(e) => setSchedEnabledDraft(e.target.checked)}
-                  />
-                  <strong>开启该账号每日自动签到计划</strong>
-                </label>
-              </div>
+          <div className="telemetry-grid">
+            <div className="telemetry-item">
+              <span className="telemetry-label">工作凭据状态</span>
+              <span className="telemetry-value">
+                {CREDENTIAL_STATUS_LABELS[account.credential.status]}
+              </span>
+            </div>
 
-              <div className="time-picker-row">
-                <div className="form-group flex-1">
-                  <label htmlFor="sched-hour-select" className="form-label">
-                    每日执行小时 (00 – 23 时)
-                  </label>
-                  <select
-                    id="sched-hour-select"
-                    className="form-select mono"
-                    value={schedHourDraft}
-                    onChange={(e) => setSchedHourDraft(Number(e.target.value))}
-                  >
-                    {Array.from({ length: 24 }, (_, h) => (
-                      <option key={h} value={h}>
-                        {formatPadTwo(h)} 时
-                      </option>
-                    ))}
-                  </select>
-                </div>
+            <div className="telemetry-item">
+              <span className="telemetry-label">最近检查时间（注：不是最后续期时间）</span>
+              <span className="telemetry-value mono">
+                {formatShanghaiDateTime(account.credential.lastCheckedAt)}
+              </span>
+            </div>
 
-                <div className="form-group flex-1">
-                  <label htmlFor="sched-minute-select" className="form-label">
-                    每日执行分钟 (00 – 59 分)
-                  </label>
-                  <select
-                    id="sched-minute-select"
-                    className="form-select mono"
-                    value={schedMinuteDraft}
-                    onChange={(e) => setSchedMinuteDraft(Number(e.target.value))}
-                  >
-                    {Array.from({ length: 60 }, (_, m) => (
-                      <option key={m} value={m}>
-                        {formatPadTwo(m)} 分
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+            <div className="telemetry-item">
+              <span className="telemetry-label">Cookie 保存期限（可能提前失效）</span>
+              <span className="telemetry-value mono">
+                {account.credential.cookieStorageExpiresAt ? (
+                  <>
+                    <Clock size={13} style={{ display: 'inline', marginRight: 4 }} />
+                    剩余 {formatRemainingDuration(account.credential.cookieStorageExpiresAt, nowMs)}
+                    <div className="text-xs text-muted mt-1">
+                      到期时间：{formatShanghaiDateTime(account.credential.cookieStorageExpiresAt)}（来源：
+                      {account.credential.expirySource === 'exchange_expires_in' ? '官方换取接口' : 'Cookie 保存期限'}，服务端可能提前使 Cookie 失效）
+                    </div>
+                  </>
+                ) : (
+                  '无有效保存期限'
+                )}
+              </span>
+            </div>
 
-              <div className="text-xs text-muted">
-                <Calendar size={13} style={{ display: 'inline', marginRight: 4 }} />
-                计划窗口预览：每日北京时间{' '}
-                <strong className="mono">
-                  {formatPadTwo(schedHourDraft)}:{formatPadTwo(schedMinuteDraft)}
+            <div className="telemetry-item">
+              <span className="telemetry-label">根凭据 (stoken_v2) 有效期</span>
+              <span className="telemetry-value">
+                {account.credential.rootExpiresAt ? (
+                  formatShanghaiDateTime(account.credential.rootExpiresAt)
+                ) : (
+                  <strong>根凭据有效期未知（不计算虚假剩余天数）</strong>
+                )}
+              </span>
+            </div>
+          </div>
+
+          {activeCredOp && (
+            <div className="subtle-info-strip mt-3">
+              <span>
+                最近凭据操作 (<code>{activeCredOp.id.slice(0, 8)}...</code>)：类型{' '}
+                <strong>
+                  {activeCredOp.kind === 'check' ? '检查登录状态' : '重新获取工作 Cookie'}
                 </strong>{' '}
-                起 + 0~10 分钟随机错峰执行。
-              </div>
-
-              <div className="form-actions-row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={savingSchedule}
-                  onClick={() => void handleSaveSchedule()}
-                >
-                  <Save size={15} />
-                  {savingSchedule ? '正在保存每日计划...' : '保存每日计划配置'}
-                </button>
-              </div>
+                · 状态 <code>{activeCredOp.state}</code>
+                {activeCredOp.error ? ` · 错误：${activeCredOp.error.message}` : ''}
+              </span>
             </div>
           )}
-        </section>
-      </div>
+        </div>
+      </details>
+
+      {deleteOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="account-remove-title"
+          onKeyDown={event => { if (event.key === 'Escape' && !deleting) setDeleteOpen(false); }}>
+          <div className="modal-card modal-card-sm">
+            <div className="modal-header">
+              <h2 id="account-remove-title" className="modal-title">删除「{account.remark || account.nickname}」？</h2>
+            </div>
+            <div className="modal-body">
+              <p>面板会移除该账号的登录信息和自动签到计划。米哈游账号不受影响。</p>
+              {deleteError && <p className="alert-banner alert-danger mt-3" role="alert">{deleteError}</p>}
+            </div>
+            <div className="modal-footer">
+              <div className="footer-actions">
+                <button type="button" className="btn btn-secondary" autoFocus disabled={deleting}
+                  onClick={() => setDeleteOpen(false)}>取消</button>
+                <button type="button" className="btn btn-danger" disabled={deleting}
+                  onClick={() => void confirmDelete()}>{deleting ? '正在删除…' : '确认删除'}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

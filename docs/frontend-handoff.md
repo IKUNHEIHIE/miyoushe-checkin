@@ -24,7 +24,7 @@
 
 | 页面 | 内容 | 主要 operationId |
 | --- | --- | --- |
-| 初始化 | 设置单个管理员；输入部署者的初始化 token；初始化完成转登录，不自动登录 | getSetupStatus、initializeAdmin |
+| 初始化 | 填写管理员用户名和密码；初始化完成转登录，不自动登录 | getSetupStatus、initializeAdmin |
 | 面板登录 | 管理员用户名密码，与米游社短信登录明确区分 | loginAdmin、getAdminSession、logoutAdmin |
 | 概览 | 账号数、需要处理的账号、当天已确认收益、活动任务 | getDashboard |
 | 账号列表 | 脱敏手机号、昵称、备注、状态、启用开关、检查、更新工作 Cookie、重新登录、删除 | listAccounts、updateAccount、deleteAccount |
@@ -148,7 +148,7 @@ GET missions 读取缓存，用户点击“刷新任务”才 POST refresh。展
 | 401 UNAUTHENTICATED | 清除内存认证状态，转面板登录；不是让所有米游社账号重新登录 |
 | 401 AUTH_INVALID | 管理员凭据错误，保留登录页 |
 | 403 CSRF_INVALID | 重新读取管理员 session；不要盲目重放写请求 |
-| 403 SETUP_TOKEN_INVALID / FORBIDDEN | 显示权限或初始化 token 错误 |
+| 403 FORBIDDEN | 显示权限或请求来源错误 |
 | 409 SETUP_REQUIRED / ALREADY_INITIALIZED | 导向正确的初始化或登录页面 |
 | 409 VERSION_CONFLICT | 刷新资源，用户确认后重新提交 |
 | 409 ACCOUNT_EXISTS / ACCOUNT_IDENTITY_MISMATCH | 分别提示已绑定或与重新登录目标不一致 |
