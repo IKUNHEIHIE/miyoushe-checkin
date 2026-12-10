@@ -33,7 +33,7 @@
 [GitHub Releases](https://github.com/IKUNHEIHIE/miyoushe-checkin/releases) 提供 Linux x64 和 ARM64 安装包，内含已构建的前后端、运行依赖和 Node.js。适用于使用 systemd 和 glibc 2.28 或更新版本的 Linux。目标服务器需有 `curl`、`tar`、`sha256sum` 和 `ss`，安装时使用 `sudo`。
 
 ```bash
-curl -fsSL -o install.sh https://github.com/IKUNHEIHIE/miyoushe-checkin/releases/latest/download/install.sh && sudo bash install.sh
+curl -fsSL -o install.sh https://raw.githubusercontent.com/IKUNHEIHIE/miyoushe-checkin/main/deploy/install.sh && sudo bash install.sh
 ```
 
 脚本会选择对应架构的最新安装包，校验 SHA-256，安装到 `/opt/miyoushe-checkin`，并启动后端（`127.0.0.1:3000`）和网页网关（`127.0.0.1:8080`）。指定版本时可运行 `sudo env MIYOUSHE_VERSION=v0.3.0 bash install.sh`。脚本适用于全新安装，检测到已有部署时会停止。
