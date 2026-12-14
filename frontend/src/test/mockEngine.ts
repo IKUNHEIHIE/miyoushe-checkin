@@ -422,6 +422,13 @@ function createInitialMockState(preset: MockPresetId = 'default-ready'): MockSta
           : getScenarioResponse<Challenge>('challenge-gt4').data
     )
   };
+  if (preset === 'run-awaiting-verification') {
+    caps.captchaVersions = ['gt4', 'gt3'];
+    const challenge = challenges['33333333-3333-4333-8333-333333333333'];
+    challenge.version = 'gt3';
+    challenge.config.challenge = 'synthetic-community-challenge';
+    challenge.config.newCaptcha = true;
+  }
 
   const credentialOps: Record<string, CredentialOperation & { pollCount?: number }> = {};
   if (preset === 'credential-awaiting-verification') {

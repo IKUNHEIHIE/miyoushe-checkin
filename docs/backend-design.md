@@ -174,7 +174,7 @@ SQLite 启用 WAL、foreign_keys 和 busy_timeout，事务保持短小，网络�
 
 Run 状态：queued / running / awaiting_verification / succeeded / partially_succeeded / failed / outcome_unknown / canceled。Step 状态：pending / running / awaiting_verification / succeeded / already_completed / failed / outcome_unknown / skipped / canceled。
 
-一个步骤等待验证时释放工作线程，但保留账号的逻辑阻塞；其他账号可继续。验证会话与原步骤绑定。验证过期：该步骤 failed；已确认其他成功步骤不回滚，按汇总规则结束 run。所有步骤成功或 already_completed 才为 succeeded；部分成功部分失败为 partially_succeeded；无成功且有未知结果为 outcome_unknown；有成功及未知结果仍为 outcome_unknown，以免掩盖不确定性。
+同时开启两项签到时，先逐角色完成游戏签到，再查询社区任务并打卡。社区等待验证时释放工作线程，允许同账号单独执行游戏签到。验证结果只用于原步骤。会话过期后保留已确认的游戏奖励，社区步骤标记为 failed，当天可从首页或米游币页面手动重新发起社区打卡。全部成功或 already_completed 时记为 succeeded，部分成功记为 partially_succeeded，存在未知结果时记为 outcome_unknown。
 
 重启时回收过期租约，读取步骤并先对账，再续执行。未提交的 pending 步骤可运行；写入结果未知的步骤不能直接重放。错过当天计划时可补一次当天任务，过了业务日不追溯昨天签到。
 

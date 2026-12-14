@@ -15,7 +15,7 @@ describe('签到福利', () => {
     render(<App />);
     await user.click(await screen.findByRole('button', { name: '刷新游戏角色' }));
     await screen.findByText('原神 · 演示角色1');
-    await user.click(screen.getByRole('checkbox', { name: '启用签到福利（加入立即执行与每日计划）' }));
+    await user.click(screen.getByRole('checkbox', { name: '启用游戏签到' }));
     await user.click(screen.getByRole('checkbox', { name: '选择崩坏：星穹铁道角色100000011' }));
     await user.click(screen.getByRole('button', { name: '保存并立即签到福利' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', { communityIds: [], taskKinds: ['game_sign'], gameRoleIds: ['game_synthetic_0', 'game_synthetic_2'] }));

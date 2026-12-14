@@ -505,7 +505,7 @@ export interface paths {
         put?: never;
         /**
          * 立即执行选定社区任务
-         * @description 逐项验证能力与显式启用偏好。按当前上海日期去重；已有同范围任务时返回已有 run。未知结果不自动重放。
+         * @description 按上海日期和任务范围去重。手动重试验证过期的社区签到或单独重试失败的社区签到时创建新记录。社区等待验证时可单独执行游戏签到。未知结果不自动重放。
          */
         post: operations["createAccountRun"];
         delete?: never;

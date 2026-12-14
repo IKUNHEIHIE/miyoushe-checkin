@@ -2,7 +2,12 @@ import { constants, createHash, publicEncrypt, randomInt, randomUUID } from 'nod
 import { Fault, iso } from './core.js';
 import type { Api, Credentials, Device } from './core.js';
 
-export type CaptchaSpec = { version: 'gt3' | 'gt4'; config: Api['CaptchaConfig']; verify: (result: Api['ChallengeSubmission']) => Promise<string> };
+export type CaptchaSpec = {
+  version: 'gt3' | 'gt4';
+  config: Api['CaptchaConfig'];
+  verify: (result: Api['ChallengeSubmission']) => Promise<string>;
+  renew?: () => Promise<CaptchaSpec>;
+};
 export class NeedCaptcha extends Error { constructor(public spec: CaptchaSpec) { super('Manual verification required'); } }
 export type LoginToken = { aid: string; mid: string; stoken: string };
 export type SmsLoginMode = 'web' | 'community';
@@ -148,21 +153,26 @@ export class MihoyoUpstream implements Upstream {
     const ds = `${t},${r},${createHash('md5').update(signing).digest('hex')}`;
     return { ...headers(device), Cookie: stCookie(credentials), DS: ds, 'x-rpc-verify_key': 'bll8iq97cem8', 'x-rpc-channel': 'miyousheluodi', 'x-rpc-csm_source': 'discussion', Referer: 'https://app.mihoyo.com', 'User-Agent': 'okhttp/4.9.3' };
   }
+  private async communityChallenge(credentials: Credentials, device: Device): Promise<CaptchaSpec> {
+    const created = await this.call(BBS + '/misc/api/createVerification?is_high=true', 'GET', this.bbsHeaders(credentials, device));
+    const data = this.ok(created.json);
+    return {
+      version: 'gt3',
+      config: { captchaId: text(data.gt), challenge: text(data.challenge), newCaptcha: true, offline: data.success === 0, product: 'bind', language: 'zho', riskType: null, userInfo: null },
+      renew: () => this.communityChallenge(credentials, device),
+      verify: async submission => {
+        if (submission.version !== 'gt3') throw new Fault(422, 'CHALLENGE_UNSUPPORTED', '验证类型不匹配');
+        const result = await this.call(BBS + '/misc/api/verifyVerification', 'POST', this.bbsHeaders(credentials, device), submission.result);
+        return text(this.ok(result.json).challenge);
+      }
+    };
+  }
   async sign(credentials: Credentials, device: Device, community: number, proof?: string) {
     if (!credentials.stoken) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '请先完成米游币打卡授权');
     const body = JSON.stringify({ gids: community });
     const { json } = await this.call(BBS + '/apihub/app/api/signIn', 'POST', { ...this.bbsHeaders(credentials, device, body), ...(proof ? { 'x-rpc-challenge': proof } : {}) }, body);
     const code = numeric(json.retcode);
-    if (code === 1034) {
-      const created = await this.call(BBS + '/misc/api/createVerification?is_high=true', 'GET', this.bbsHeaders(credentials, device));
-      const data = this.ok(created.json);
-      throw new NeedCaptcha({ version: 'gt3', config: { captchaId: text(data.gt), challenge: text(data.challenge), newCaptcha: true, offline: data.success === 0, product: 'bind', language: 'zho', riskType: null, userInfo: null },
-        verify: async submission => {
-          if (submission.version !== 'gt3') throw new Fault(422, 'CHALLENGE_UNSUPPORTED', '验证类型不匹配');
-          const result = await this.call(BBS + '/misc/api/verifyVerification', 'POST', this.bbsHeaders(credentials, device), submission.result);
-          return text(this.ok(result.json).challenge);
-        } });
-    }
+    if (code === 1034) throw new NeedCaptcha(await this.communityChallenge(credentials, device));
     if (code !== 0 && code !== 1008) upstreamError(code);
     return { retcode: code, points: code === 0 ? numeric(record(json.data).points) : 0 };
   }

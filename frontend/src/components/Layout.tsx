@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import React, { useLayoutEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Activity,
   Settings,
   LogOut,
   ShieldAlert,
-  Menu,
+  Users,
   X,
   CheckCircle2,
   AlertTriangle,
@@ -14,11 +14,17 @@ import {
   Smartphone
 } from 'lucide-react';
 import { apiClient } from '../api/client';
+import { Brand } from './Brand';
 import { useApp } from '../context/AppContext';
 
 export const Layout: React.FC = () => {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
+
+  useLayoutEffect(() => {
+    if (!hash && window.scrollY) window.scrollTo(0, 0);
+  }, [pathname, hash]);
+
   const {
     session,
     setSessionData,
@@ -31,7 +37,6 @@ export const Layout: React.FC = () => {
     enqueueChallenge
   } = useApp();
 
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const handleLogout = async () => {
@@ -50,81 +55,28 @@ export const Layout: React.FC = () => {
 
   return (
     <div className="console-shell">
-      {/* Left Navigation Sidebar */}
-      <aside className={`console-sidebar ${mobileMenuOpen ? 'sidebar-open' : ''}`}>
-        <div className="sidebar-brand">
-          <div className="brand-crest" aria-hidden="true">
-            MYS
-          </div>
-          <div className="brand-text">
-            <span className="brand-title">米游社签到面板</span>
-          </div>
-          <button
-            type="button"
-            className="icon-btn mobile-only"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-label="关闭菜单"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <nav className="sidebar-nav" aria-label="主导航">
-          <NavLink
-            to="/"
-            className={({ isActive }) => `nav-item ${isActive || pathname === '/accounts' || pathname.startsWith('/accounts/') ? 'nav-item-active' : ''}`}
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            <LayoutDashboard size={18} />
-            <span>签到</span>
-          </NavLink>
-          <NavLink
-            to="/runs"
-            className={({ isActive }) => `nav-item ${isActive ? 'nav-item-active' : ''}`}
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            <Activity size={18} />
-            <span>签到记录</span>
-          </NavLink>
-          <NavLink
-            to="/settings"
-            className={({ isActive }) => `nav-item ${isActive ? 'nav-item-active' : ''}`}
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            <Settings size={18} />
-            <span>设置</span>
-          </NavLink>
-        </nav>
-
-        {session && (
-          <div className="sidebar-footer">
+      <header className="site-header">
+        <div className="site-bar">
+          <Link to="/" className="brand-link"><Brand /></Link>
+          <nav className="site-nav" aria-label="主导航">
+            <NavLink to="/" end><LayoutDashboard />签到首页</NavLink>
+            <NavLink to="/accounts"><Users />账号管理</NavLink>
+            <NavLink to="/runs"><Activity />签到记录</NavLink>
+            <NavLink to="/settings"><Settings />系统设置</NavLink>
+          </nav>
+          {session && (
             <div className="admin-badge">
-              <div className="admin-avatar">{session.admin.username.slice(0, 1).toUpperCase()}</div>
-              <div className="admin-meta">
-                <span className="admin-name">{session.admin.username}</span>
-                <span className="admin-role">管理员</span>
-              </div>
+              <div className="admin-avatar" aria-hidden="true">{session.admin.username.slice(0, 1).toUpperCase()}</div>
+              <strong>{session.admin.username}</strong>
+              <button type="button" className="icon-btn" onClick={() => void handleLogout()}
+                disabled={loggingOut} aria-label="退出管理员登录" title="退出登录">
+                <LogOut size={17} />
+              </button>
             </div>
-            <button
-              type="button"
-              className="icon-btn icon-btn-light"
-              onClick={() => void handleLogout()}
-              disabled={loggingOut}
-              title="撤销当前管理员面板会话"
-              aria-label="退出管理员登录"
-            >
-              <LogOut size={16} />
-            </button>
-          </div>
-        )}
-      </aside>
-
-      {/* Main Content Area */}
+          )}
+        </div>
+      </header>
       <div className="console-main">
-        <header className="console-topbar mobile-only">
-          <button type="button" className="icon-btn" onClick={() => setMobileMenuOpen(true)} aria-label="打开导航菜单"><Menu size={20} /></button>
-        </header>
-
         {/* Global Actionable Banners: Deferred Human Verification & Unfinished Login Flow Recovery */}
         {deferredChallengeIds.length > 0 && (
           <div className="global-action-strip strip-amber" role="region" aria-label="待完成人工验证提醒">

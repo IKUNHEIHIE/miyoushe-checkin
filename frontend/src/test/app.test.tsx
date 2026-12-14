@@ -18,7 +18,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     window.localStorage.setItem('mys_console_api_mode', 'mock');
     window.history.pushState({}, '', '/?mode=mock&scenario=setup-required');
     render(<App />);
-    await screen.findByRole('heading', { name: '签到' });
+    await screen.findByRole('heading', { name: '今日签到' });
     expect(globalThis.fetch).toHaveBeenCalledWith('/api/v1/setup/status', expect.objectContaining({ method: 'GET', credentials: 'include' }));
     expect(screen.queryByRole('group', { name: '接口运行模式切换' })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: '切换模拟场景' })).not.toBeInTheDocument();
@@ -31,21 +31,21 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('初始化自托管签到面板')).toBeInTheDocument();
+      expect(screen.getByText('创建管理员')).toBeInTheDocument();
     });
 
     expect(screen.queryByLabelText(/部署者初始化令牌/i)).not.toBeInTheDocument();
     expect(window.location.pathname).toBe('/setup');
-    const pwdInput = screen.getByLabelText(/面板管理员密码/i);
+    const pwdInput = screen.getByLabelText(/^管理员密码/i);
     const confirmInput = screen.getByLabelText(/确认管理员密码/i);
     await user.type(pwdInput, 'StrongAdminPass123!');
     await user.type(confirmInput, 'StrongAdminPass123!');
 
-    const submitBtn = screen.getByRole('button', { name: /完成实例初始化并前往登录/i });
+    const submitBtn = screen.getByRole('button', { name: /创建管理员，前往登录/i });
     await user.click(submitBtn);
 
     await waitFor(() => {
-      expect(screen.getByText('登录米游社自托管签到面板')).toBeInTheDocument();
+      expect(screen.getByText('欢迎回来')).toBeInTheDocument();
     });
   });
 
@@ -82,12 +82,76 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     await card.findByText('自动签到未开启');
   });
 
+  it('首页能直接打开社区验证并在人工提交后显示完成', async () => {
+    setMockPreset('run-awaiting-verification');
+    const submit = vi.spyOn(apiClient, 'submitChallenge');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: '完成社区验证' }));
+    expect(await screen.findByRole('heading', { name: '社区签到验证' })).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: '点击开始手动验证' }));
+    expect(submit).toHaveBeenCalledWith(expect.any(String), {
+      version: 'gt3',
+      result: { geetest_challenge: 'synthetic-community-challenge', geetest_validate: 'synthetic-proof', geetest_seccode: 'synthetic-proof|jordan' }
+    }, expect.any(String));
+    await within(screen.getByRole('article', { name: '虚构数据，仅供前端开发' })).findByRole('link', { name: /签到完成/ });
+    expect(screen.queryByRole('button', { name: '完成社区验证' })).toBeNull();
+  });
+
+  it('后续游戏成功记录不会遮住过期的社区验证，补签仅提交社区任务', async () => {
+    setMockPreset('missions-unfetched');
+    const accounts = apiClient.listAccounts;
+    vi.spyOn(apiClient, 'listAccounts').mockImplementation(async params => {
+      const result = await accounts(params);
+      result.data.items[0].taskKinds = ['game_sign', 'community_sign'];
+      return result;
+    });
+    const list = apiClient.listRuns;
+    vi.spyOn(apiClient, 'listRuns').mockImplementation(async params => {
+      const history = await list(params);
+      const previous = history.data.items[0];
+      if (params?.accountId && previous && previous.accountId === '11111111-1111-4111-8111-111111111111') {
+        const expired = structuredClone(previous);
+        expired.id = '44444444-4444-4444-8444-444444444449';
+        expired.state = 'failed';
+        expired.error = { code: 'CHALLENGE_EXPIRED', message: '验证过期', retryable: false };
+        expired.steps[0].state = 'failed';
+        const game = { ...previous.steps[0], taskKind: 'game_sign' as const, gameName: '原神', gameRoleId: 'role1' };
+        expired.taskKinds = ['game_sign', 'community_sign'];
+        expired.steps.push({ ...game, id: 'reward1', state: 'succeeded', rewards: [{ name: '甜甜花酿鸡', count: 3, icon: null }] });
+        previous.taskKinds = ['game_sign'];
+        previous.steps = [{ ...game, id: 'repeat1', state: 'already_completed', rewards: [] }];
+        history.data.items = [previous, expired];
+      }
+      return history;
+    });
+    const create = vi.spyOn(apiClient, 'createAccountRun');
+    const user = userEvent.setup();
+    render(<App />);
+    const retry = await screen.findByRole('button', { name: '重新验证并打卡' });
+    expect(screen.getByText('甜甜花酿鸡 × 3')).toBeVisible();
+    expect(screen.getByText('1 / 1 已签到')).toBeVisible();
+    await user.click(retry);
+    expect(create).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', {
+      communityIds: [2], taskKinds: ['community_sign'], gameRoleIds: []
+    });
+  });
+
+  it('米游币页可直接打开社区人机验证', async () => {
+    setMockPreset('run-awaiting-verification');
+    window.history.pushState({}, '', '/accounts/11111111-1111-4111-8111-111111111111#myb');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: '完成社区验证' }));
+    expect(await screen.findByRole('heading', { name: '社区签到验证' })).toBeVisible();
+  });
+
   it('3. 短信登录完整闭环：获取短信验证码 -> awaiting_captcha 人工验证(含失败更新会话) -> 保留前导零字符串验证码 -> 轮询完成终止', async () => {
     const user = userEvent.setup();
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: '签到' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: '今日签到' })).toBeInTheDocument();
     });
 
     // 打开添加米游社账号弹窗
@@ -168,7 +232,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     });
 
     // 验证根凭据有效期未知文案
-    expect(screen.getByText(/根凭据有效期未知（不计算虚假剩余天数）/i)).toBeInTheDocument();
+    expect(screen.getByText(/根凭据有效期未知/i)).toBeInTheDocument();
 
     // 验证未适配社区与任务处于 disabled 状态
     expect(screen.getByText(/待适配 · 待完成官方接口实测/i)).toBeInTheDocument();
@@ -228,7 +292,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     await user.click(screen.getByRole('button', { name: '删除账号' }));
     expect(remove).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: '确认删除' }));
-    await screen.findByRole('heading', { name: '签到' });
+    await screen.findByRole('heading', { name: '今日签到' });
     expect(remove).toHaveBeenCalledTimes(1);
     expect(remove).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', expect.any(String));
   });
@@ -256,7 +320,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
         })
       );
       expect(
-        screen.getByText(/已配置密码 \(smtpPasswordConfigured = true\)/i)
+        screen.getByText(/已配置密码/i)
       ).toBeInTheDocument();
     });
 
@@ -282,7 +346,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     await user.click(testBtn);
 
     await waitFor(() => {
-      expect(screen.getByText(/已确认发送成功 \(succeeded\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/已确认发送成功/i)).toBeInTheDocument();
     });
 
     updateNotifSpy.mockRestore();
@@ -319,7 +383,7 @@ describe('米游社自托管签到面板 前端关键交互与契约测试', () 
     await user.click(batchCheckBtn);
 
     await waitFor(() => {
-      expect(screen.getByText(/批量检查登录状态 · 逐账号执行结果汇总/i)).toBeInTheDocument();
+      expect(screen.getByText(/批量检查登录状态 · 结果汇总/i)).toBeInTheDocument();
       expect(
         screen.getByText(/成功：1 项 · 等待验证：0 项 · 失败：1 项/i)
       ).toBeInTheDocument();

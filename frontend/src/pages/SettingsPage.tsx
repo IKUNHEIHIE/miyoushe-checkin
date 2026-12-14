@@ -256,14 +256,8 @@ export const SettingsPage: React.FC = () => {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <div className="eyebrow-row">
-            <span className="badge badge-cobalt">单实例系统配置</span>
-            <span className="badge badge-slate">SMTP 密码只写不读 · 乐观锁版本控制</span>
-          </div>
-          <h1 className="page-title">设置</h1>
-          <p className="page-subtitle">
-            管理全局定时调度开关、脱敏日志保留天数以及 SMTP 邮件通知配置。
-          </p>
+          <h1 className="page-title">系统设置</h1>
+          <p className="page-subtitle">管理所有账号的自动签到和邮件提醒。</p>
         </div>
 
         <button
@@ -272,7 +266,7 @@ export const SettingsPage: React.FC = () => {
           disabled={loading}
           onClick={() => void loadSettings()}
         >
-          <RefreshCw size={15} className={loading ? 'spin' : ''} /> 重新读取设置
+          <RefreshCw size={15} className={loading ? 'spin' : ''} /> 刷新
         </button>
       </div>
 
@@ -293,10 +287,10 @@ export const SettingsPage: React.FC = () => {
             <div>
               <h2 className="panel-title">
                 <Sliders size={18} style={{ display: 'inline', marginRight: 6 }} />
-                调度与日志保留设置 (v{sysSettings?.version ?? 1})
+                自动签到与日志
               </h2>
               <p className="panel-desc">
-                全局暂停调度时，所有账号的实际下次触发时间 (<code>nextRunAt</code>) 变为 <code>null</code>，但保留各账号原有的每日时/分设置。
+                暂停后仍可手动签到，恢复时按原计划执行。
               </p>
             </div>
           </div>
@@ -337,13 +331,13 @@ export const SettingsPage: React.FC = () => {
             <div className="form-stack">
               <div className="telemetry-grid">
                 <div className="telemetry-item">
-                  <span className="telemetry-label">实例固定业务时区</span>
-                  <span className="telemetry-value mono">{sysSettings.timezone} (北京时间)</span>
+                  <span className="telemetry-label">签到时区</span>
+                  <span className="telemetry-value mono">北京时间</span>
                 </div>
                 <div className="telemetry-item">
-                  <span className="telemetry-label">当前调度状态</span>
+                  <span className="telemetry-label">当前状态</span>
                   <span className="telemetry-value">
-                    {sysSettings.pauseScheduler ? '全局已暂停' : '正常调度运行中'}
+                    {sysSettings.pauseScheduler ? '全局已暂停' : '正常运行'}
                   </span>
                 </div>
               </div>
@@ -355,16 +349,14 @@ export const SettingsPage: React.FC = () => {
                     checked={pauseSchedulerDraft}
                     onChange={(e) => setPauseSchedulerDraft(e.target.checked)}
                   />
-                  <strong>全局暂停定时调度 (pauseScheduler)</strong>
+                  <strong>暂停所有账号的自动签到</strong>
                 </label>
-                <span className="form-hint">
-                  开启后将暂停所有账号的定时签到触发，不影响管理员手动发起立即签到或凭据检查。
-                </span>
+
               </div>
 
               <div className="form-group">
                 <label htmlFor="log-retention-input" className="form-label">
-                  执行记录与脱敏日志保留天数 (7 – 365 天)
+                  日志保留天数（7–365 天）
                 </label>
                 <input
                   id="log-retention-input"
@@ -398,10 +390,10 @@ export const SettingsPage: React.FC = () => {
             <div>
               <h2 className="panel-title">
                 <Mail size={18} style={{ display: 'inline', marginRight: 6 }} />
-                SMTP 邮件通知配置 (v{notifSettings?.version ?? 1})
+                邮件通知
               </h2>
               <p className="panel-desc">
-                当账号需要人工验证、根凭据失效或签到异常时发送邮件提醒。SMTP 密码为只写字段，不回显明文或假掩码。
+                签到失败、登录过期或需要验证时，给管理员发邮件。
               </p>
             </div>
           </div>
@@ -446,13 +438,13 @@ export const SettingsPage: React.FC = () => {
                     checked={notifEnabledDraft}
                     onChange={(e) => setNotifEnabledDraft(e.target.checked)}
                   />
-                  <strong>启用 SMTP 邮件通知 (开启时要求配置完整且已设置密码)</strong>
+                  <strong>启用邮件通知</strong>
                 </label>
               </div>
 
               <div className="form-group">
                 <label htmlFor="notif-policy-select" className="form-label">
-                  通知触发策略 (policy)
+                  发送时机
                 </label>
                 <select
                   id="notif-policy-select"
@@ -461,16 +453,16 @@ export const SettingsPage: React.FC = () => {
                   onChange={(e) => setPolicyDraft(e.target.value as NotificationPolicy)}
                 >
                   <option value="failures_and_actions">
-                    仅失败与需人工处理时通知 (failures_and_actions)
+                    仅失败与需人工处理时通知
                   </option>
-                  <option value="every_run">每次执行结束后均通知 (every_run)</option>
+                  <option value="every_run">每次执行结束后均通知</option>
                 </select>
               </div>
 
               <div className="time-picker-row">
                 <div className="form-group flex-2">
                   <label htmlFor="smtp-host-input" className="form-label">
-                    SMTP 服务器地址 (smtpHost)
+                    SMTP 服务器地址
                   </label>
                   <input
                     id="smtp-host-input"
@@ -484,7 +476,7 @@ export const SettingsPage: React.FC = () => {
 
                 <div className="form-group flex-1">
                   <label htmlFor="smtp-port-input" className="form-label">
-                    端口 (smtpPort)
+                    端口
                   </label>
                   <input
                     id="smtp-port-input"
@@ -507,15 +499,15 @@ export const SettingsPage: React.FC = () => {
                     value={smtpSecurityDraft}
                     onChange={(e) => setSmtpSecurityDraft(e.target.value as SmtpSecurity)}
                   >
-                    <option value="ssl">SSL / TLS (ssl)</option>
-                    <option value="starttls">STARTTLS (starttls)</option>
+                    <option value="ssl">SSL / TLS</option>
+                    <option value="starttls">STARTTLS</option>
                   </select>
                 </div>
               </div>
 
               <div className="form-group">
                 <label htmlFor="smtp-username-input" className="form-label">
-                  SMTP 登录用户名 (smtpUsername)
+                  SMTP 登录用户名
                 </label>
                 <input
                   id="smtp-username-input"
@@ -535,16 +527,16 @@ export const SettingsPage: React.FC = () => {
                       notifSettings.smtpPasswordConfigured ? 'badge-jade' : 'badge-amber'
                     }`}
                   >
-                    <Lock size={12} /> 服务端密码状态：
+                    <Lock size={12} />
                     {notifSettings.smtpPasswordConfigured
-                      ? '已配置密码 (smtpPasswordConfigured = true)'
-                      : '尚未配置密码 (smtpPasswordConfigured = false)'}
+                      ? '已配置密码'
+                      : '尚未配置密码'}
                   </span>
                 </div>
 
                 <div className="form-group">
                   <label htmlFor="smtp-password-input" className="form-label">
-                    替换 SMTP 密码（只写字段：留空表示保留原密码，绝不回填 <code>******</code>）
+                    替换 SMTP 密码
                   </label>
                   <input
                     id="smtp-password-input"
@@ -558,7 +550,7 @@ export const SettingsPage: React.FC = () => {
                       clearPasswordDraft
                         ? '已勾选清除密码，不可同时输入新密码'
                         : notifSettings.smtpPasswordConfigured
-                          ? '已保存密码（留空则保留现有密码，输入非空字符则替换）'
+                          ? '留空保留现有密码'
                           : '当前未保存密码，请输入新的 SMTP 密码'
                     }
                   />
@@ -577,7 +569,7 @@ export const SettingsPage: React.FC = () => {
                       }}
                     />
                     <span>
-                      明确清除已保存的 SMTP 密码 (<code>clearPassword = true</code>)
+                      清除已保存的 SMTP 密码
                     </span>
                   </label>
                 )}
@@ -586,7 +578,7 @@ export const SettingsPage: React.FC = () => {
               <div className="time-picker-row">
                 <div className="form-group flex-1">
                   <label htmlFor="smtp-from-input" className="form-label">
-                    发件人邮箱 (fromAddress)
+                    发件人邮箱
                   </label>
                   <input
                     id="smtp-from-input"
@@ -599,7 +591,7 @@ export const SettingsPage: React.FC = () => {
 
                 <div className="form-group flex-1">
                   <label htmlFor="smtp-to-input" className="form-label">
-                    管理员收件邮箱 (toAddress)
+                    管理员收件邮箱
                   </label>
                   <input
                     id="smtp-to-input"
@@ -634,7 +626,7 @@ export const SettingsPage: React.FC = () => {
                   }
                 >
                   <Send size={15} />
-                  {testingEmail ? '正在发送并轮询结果...' : '向已保存收件地址发送测试邮件'}
+                  {testingEmail ? '发送中…' : '向已保存收件地址发送测试邮件'}
                 </button>
               </div>
 
@@ -667,13 +659,13 @@ export const SettingsPage: React.FC = () => {
                   <div>
                     <strong>
                       测试邮件状态：
-                      {testRecord.state === 'queued' && '排队中 (queued) — 正在轮询结果...'}
-                      {testRecord.state === 'sending' && '正在发送 (sending) — 正在轮询结果...'}
-                      {testRecord.state === 'succeeded' && '已确认发送成功 (succeeded)'}
-                      {testRecord.state === 'failed' && '发送失败 (failed)'}
+                      {testRecord.state === 'queued' && '排队中…'}
+                      {testRecord.state === 'sending' && '正在发送…'}
+                      {testRecord.state === 'succeeded' && '已确认发送成功'}
+                      {testRecord.state === 'failed' && '发送失败'}
                     </strong>
                     <p className="text-xs mono mt-1">
-                      Test ID: {testRecord.id} · 更新时间：{formatShanghaiDateTime(testRecord.updatedAt)}
+                      更新时间：{formatShanghaiDateTime(testRecord.updatedAt)}
                       {testRecord.error ? ` · 错误：${testRecord.error.message}` : ''}
                     </p>
                   </div>

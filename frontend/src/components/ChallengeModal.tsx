@@ -10,7 +10,6 @@ import {
 } from '../types/openapi';
 import {
   formatRemainingDuration,
-  formatShanghaiDateTime,
   generateIdempotencyKey,
   getNowMs,
   getRemainingSeconds
@@ -77,7 +76,10 @@ function loadAllowlistedScript(allowedUrl: string): Promise<void> {
     script.src = allowedUrl;
     script.async = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error('OFFICIAL_SDK_LOAD_ERROR'));
+    script.onerror = () => {
+      script.remove();
+      reject(new Error('OFFICIAL_SDK_LOAD_ERROR'));
+    };
     document.head.appendChild(script);
   });
 }
@@ -135,6 +137,7 @@ export const ChallengeModal: React.FC = () => {
   const fetchChallengeConfig = useCallback(
     async (challengeId: string) => {
       setLoading(true);
+      setChallenge(null);
       setNoticeKind(null);
       setErrorDetailText(null);
       destroySdkInstance();
@@ -213,8 +216,8 @@ export const ChallengeModal: React.FC = () => {
         destroySdkInstance();
         pushToast({
           type: 'info',
-          title: '人工验证结果已提交',
-          message: res.data.message || '验证结果已受理，正在继续查询关联操作状态（不等同于整个流程已完成）。'
+          title: '验证已提交',
+          message: '请查看对应任务的最新结果。'
         });
         activeChallenge?.onAccepted?.(res.data);
         closeActiveChallenge(true);
@@ -362,12 +365,12 @@ export const ChallengeModal: React.FC = () => {
   useEffect(() => {
     if (
       challenge &&
-      challenge.state === 'pending' &&
+      !submitting && !renewing && challenge.state === 'pending' &&
       noticeKind === null
     ) {
       void initRealOfficialSdk();
     }
-  }, [challenge, initRealOfficialSdk, noticeKind]);
+  }, [challenge, initRealOfficialSdk, noticeKind, submitting, renewing]);
 
   const handleRenewSession = async () => {
     if (!challenge || renewing) return;
@@ -386,7 +389,7 @@ export const ChallengeModal: React.FC = () => {
       pushToast({
         type: 'success',
         title: '已更新验证会话',
-        message: `新会话 ID (${res.data.id.slice(0, 8)}...) 已就绪，请手动完成人机验证。`
+        message: '可以重新验证了。'
       });
     } catch (err) {
       renewIdempotencyKeyRef.current = generateIdempotencyKey();
@@ -410,12 +413,15 @@ export const ChallengeModal: React.FC = () => {
   if (!activeChallenge) return null;
 
   const remainingSec = challenge ? getRemainingSeconds(challenge.expiresAt, nowMs) : 0;
-  const isExpired = challenge ? challenge.state === 'expired' || remainingSec <= 0 : false;
+  const isExpired = noticeKind === 'session_expired' || !!challenge && (challenge.state === 'expired' || remainingSec <= 0);
   const requiresRenew =
     isExpired ||
     challenge?.state === 'failed' ||
-    noticeKind === 'upstream_rejected' ||
-    noticeKind === 'session_expired';
+    noticeKind === 'upstream_rejected';
+  const dismiss = () => {
+    if (isExpired) activeChallenge.onDismissed?.();
+    closeActiveChallenge(isExpired);
+  };
 
   return (
     <div
@@ -428,7 +434,6 @@ export const ChallengeModal: React.FC = () => {
         <div className="modal-header">
           <div>
             <div className="eyebrow-row">
-              <span className="badge badge-amber">人工验证舱 · 手动完成</span>
               {queuedChallengesCount > 1 && (
                 <span className="badge badge-slate">
                   队列中还有 {queuedChallengesCount - 1} 项待验证
@@ -438,13 +443,13 @@ export const ChallengeModal: React.FC = () => {
             <h2 id="challenge-modal-title" className="modal-title">
               {challenge
                 ? CHALLENGE_PURPOSE_LABELS[challenge.purpose] || '需要你手动完成人机验证'
-                : '正在加载人工验证配置...'}
+                : loading ? '正在加载验证…' : '人工验证'}
             </h2>
           </div>
           <button
             type="button"
             className="icon-btn"
-            onClick={() => closeActiveChallenge(false)}
+            onClick={dismiss}
             aria-label="暂不验证并关闭窗口"
             title="仅关闭弹窗，关联操作保持等待状态，可稍后点击继续验证"
           >
@@ -456,39 +461,24 @@ export const ChallengeModal: React.FC = () => {
           {loading && (
             <div className="state-box">
               <RefreshCw className="spin" size={20} />
-              <span>正在从本实例后端读取当前 Challenge 配置...</span>
+              <span>正在准备验证…</span>
             </div>
           )}
 
-          {!loading && challenge && (
+          {!loading && (isExpired || !challenge) && (
+            <div className="alert-banner alert-warning" role="alert">
+              <Clock size={18} />
+              <div>
+                <strong>{isExpired ? '本次验证已过期' : '无法加载验证'}</strong>
+                <p>{isExpired ? '请关闭窗口。社区签到可在签到首页重新验证并打卡，其他操作请重新发起。' : errorDetailText}</p>
+              </div>
+            </div>
+          )}
+          {!loading && challenge && !isExpired && (
             <>
-              <div className="telemetry-grid">
-                <div className="telemetry-item">
-                  <span className="telemetry-label">关联操作类型</span>
-                  <span className="telemetry-value">
-                    {CHALLENGE_OWNER_LABELS[challenge.ownerType]}
-                    {activeChallenge.contextLabel ? ` (${activeChallenge.contextLabel})` : ''}
-                  </span>
-                </div>
-                <div className="telemetry-item">
-                  <span className="telemetry-label">验证引擎与版本</span>
-                  <span className="telemetry-value mono">
-                    {challenge.provider.toUpperCase()} / {challenge.version.toUpperCase()} (product=
-                    {challenge.config.product})
-                  </span>
-                </div>
-                <div className="telemetry-item">
-                  <span className="telemetry-label">Challenge 会话 ID</span>
-                  <span className="telemetry-value mono">{challenge.id}</span>
-                </div>
-                <div className="telemetry-item">
-                  <span className="telemetry-label">会话过期时间</span>
-                  <span className={`telemetry-value mono ${isExpired ? 'text-danger' : ''}`}>
-                    <Clock size={13} style={{ display: 'inline', marginRight: 4 }} />
-                    {formatShanghaiDateTime(challenge.expiresAt)} (
-                    {isExpired ? '已过期' : `剩余 ${formatRemainingDuration(challenge.expiresAt, nowMs)}`})
-                  </span>
-                </div>
+              <div className="verification-meta">
+                <span>{activeChallenge.contextLabel || CHALLENGE_OWNER_LABELS[challenge.ownerType]}</span>
+                <Clock size={15} /> 剩余 {formatRemainingDuration(challenge.expiresAt, nowMs)}
               </div>
 
               {/* Distinct feedback banners for SDK error, user cancel, upstream reject, session expired, unsupported */}
@@ -496,10 +486,7 @@ export const ChallengeModal: React.FC = () => {
                 <div className="alert-banner alert-info" role="status">
                   <AlertTriangle size={18} />
                   <div>
-                    <strong>你已取消或关闭验证面板（未记为验证失败）</strong>
-                    <p>
-                      用户取消操作不会扣除重试次数，也不会销毁当前待验证会话。你可以再次点击下方按钮继续完成验证。
-                    </p>
+                    验证窗口已关闭，可再次点击下方按钮继续。
                   </div>
                 </div>
               )}
@@ -526,23 +513,8 @@ export const ChallengeModal: React.FC = () => {
                 <div className="alert-banner alert-danger" role="alert">
                   <ShieldAlert size={18} />
                   <div>
-                    <strong>上游未通过本次验证结果 (CHALLENGE_FAILED)</strong>
-                    <p>
-                      {errorDetailText || '验证未通过，旧验证组件已销毁，旧结果不能重复提交。'}
-                      请点击下方【更新验证会话】获取全新的 Challenge 后重新手动完成。
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {(noticeKind === 'session_expired' || isExpired) && (
-                <div className="alert-banner alert-warning" role="alert">
-                  <Clock size={18} />
-                  <div>
-                    <strong>当前人工验证会话已过期 (CHALLENGE_EXPIRED)</strong>
-                    <p>
-                      {errorDetailText || '验证会话已超过有效期，原组件已销毁。请点击【更新验证会话】创建新会话。'}
-                    </p>
+                    <strong>验证未通过</strong>
+                    <p>{errorDetailText || '请更新验证会话后重试。'}</p>
                   </div>
                 </div>
               )}
@@ -551,10 +523,7 @@ export const ChallengeModal: React.FC = () => {
                 <div className="alert-banner alert-danger" role="alert">
                   <ShieldAlert size={18} />
                   <div>
-                    <strong>当前能力目录暂不支持该验证版本 ({challenge.version})</strong>
-                    <p>
-                      系统不会自动跳过验证或伪造结果。请等待后端完成对应适配器验证并开放能力。
-                    </p>
+                    暂时无法加载此类验证，请在米游社 App 中完成。
                   </div>
                 </div>
               )}
@@ -572,11 +541,6 @@ export const ChallengeModal: React.FC = () => {
               {/* Renewal UI when failed or expired */}
               {requiresRenew && noticeKind !== 'unsupported_version' && (
                 <div className="verification-stage-card renew-stage">
-                  <div className="stage-title">需要更新人工验证会话</div>
-                  <p className="stage-desc">
-                    一次性验证会话失效或被拒绝后，必须由你主动申请新的验证会话（将生成新的{' '}
-                    <code>challengeId</code> 与新的幂等 Key）。
-                  </p>
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -594,10 +558,6 @@ export const ChallengeModal: React.FC = () => {
                 <>
 
                     <div className="verification-stage-card">
-                      <div className="stage-title">官方极验 ({challenge.version.toUpperCase()}) 人工验证</div>
-                      <p className="stage-desc">
-                        系统严格遵循手动完成原则，不集成任何自动解题服务。请点击下方按钮唤起官方验证框并手动完成验证。
-                      </p>
                       <button
                         type="button"
                         className="btn btn-primary"
@@ -618,7 +578,7 @@ export const ChallengeModal: React.FC = () => {
                           ? '正在提交验证结果...'
                           : sdkReady
                             ? '点击开始手动验证'
-                            : '正在准备官方验证组件...'}
+                            : '正在加载验证…'}
                       </button>
                     </div>
 
@@ -630,7 +590,7 @@ export const ChallengeModal: React.FC = () => {
 
         <div className="modal-footer">
           <span className="footer-note">
-            关闭此窗口不会取消后台等待中的任务；你可随时从页面顶部或对应任务处点击「继续验证」。
+            {!isExpired && '关闭后可在有效期内继续验证。'}
           </span>
           <div className="footer-actions">
             {challenge && !requiresRenew && (
@@ -640,15 +600,15 @@ export const ChallengeModal: React.FC = () => {
                 disabled={renewing || submitting}
                 onClick={() => void handleRenewSession()}
               >
-                <RefreshCw size={14} className={renewing ? 'spin' : ''} /> 主动更换验证会话
+                <RefreshCw size={14} className={renewing ? 'spin' : ''} /> 换一题
               </button>
             )}
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => closeActiveChallenge(false)}
+              onClick={dismiss}
             >
-              稍后处理（保持等待）
+              {isExpired ? '关闭' : '稍后处理'}
             </button>
           </div>
         </div>

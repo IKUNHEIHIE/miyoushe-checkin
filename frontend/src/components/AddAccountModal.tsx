@@ -404,14 +404,15 @@ export const AddAccountModal: React.FC = () => {
         </div>
 
         <div className="modal-body">
+          {!community && (!flow || ['failed', 'expired', 'canceled'].includes(flow.state)) && (
+            <div className="login-modes" role="group" aria-label="登录方式">
+              <button type="button" className="btn btn-ghost" aria-pressed={!qrMode} disabled={busyAction !== null} onClick={() => setQrMode(false)}>短信登录</button>
+              <button type="button" className="btn btn-ghost" aria-pressed={qrMode} disabled={busyAction !== null} onClick={() => setQrMode(true)}>App 扫码</button>
+            </div>
+          )}
           {qrMode ? (
             <QrLoginPanel targetAccountId={targetAccount?.id ?? flow?.targetAccountId ?? undefined} onComplete={completeQrLogin} />
           ) : <>
-          {!community && (!flow || flow.state === 'failed' || flow.state === 'expired' || flow.state === 'canceled') && (
-            <div className="button-row mb-4">
-              <button type="button" className="btn btn-primary" disabled={busyAction !== null} onClick={() => setQrMode(true)}>用米游社 App 扫码登录</button>
-            </div>
-          )}
           {errorBanner && (
             <div className="alert-banner alert-danger" role="alert">
               <ShieldAlert size={18} />
@@ -430,7 +431,7 @@ export const AddAccountModal: React.FC = () => {
           {/* STEP 1: Create Login Flow */}
           {!flow && (
             <form onSubmit={(e) => void handleCreateFlow(e)} className="form-stack">
-              <p className="form-hint">{community ? '验证账号绑定的手机号后，米游币打卡会加入此账号的服务器签到计划。' : targetAccount ? '使用账号绑定的手机号重新验证。' : '一次短信验证即可开通米游币打卡和游戏福利签到。服务器每日北京时间 06:00 起执行，可随时在面板暂停。'}</p>
+              <p className="form-hint">{community ? '验证账号绑定的手机号后，米游币打卡会加入此账号的服务器签到计划。' : targetAccount ? '使用账号绑定的手机号重新验证。' : '短信登录后，每天北京时间 06:00 起自动打卡米游币、领取游戏福利。'}</p>
               <div className="form-group">
                 <label htmlFor="mys-phone-input" className="form-label">
                   中国大陆手机号码 (+86)
@@ -443,7 +444,7 @@ export const AddAccountModal: React.FC = () => {
                     inputMode="numeric"
                     autoComplete="off"
                     maxLength={11}
-                    placeholder="请输入 11 位手机号，如 13900000000"
+                    placeholder="请输入 11 位手机号"
                     className="form-input mono"
                     value={phoneInput}
                     onChange={(e) => {
@@ -536,8 +537,8 @@ export const AddAccountModal: React.FC = () => {
                         }
                       >
                         {flow.nextAction === 'renew_challenge'
-                          ? '打开验证舱并更新验证会话'
-                          : '继续手动完成人机验证'}
+                          ? '更新验证会话'
+                          : '继续验证'}
                       </button>
                     )}
                     <button
@@ -696,9 +697,9 @@ export const AddAccountModal: React.FC = () => {
           </>}
         </div>
 
-        <div className="modal-footer">
+        {flow && !qrMode && <div className="modal-footer">
           <span className="footer-note">
-            关闭弹窗不会自动终止已提交的流程；如需作废当前流程请点击「取消登录」。
+            {!qrMode && flow && !['completed', 'failed', 'canceled', 'expired'].includes(flow.state) && '关闭后可在有效期内继续登录。'}
           </span>
           <div className="footer-actions">
             {!qrMode && flow && !['completed', 'failed', 'canceled', 'expired'].includes(flow.state) && (
@@ -716,7 +717,7 @@ export const AddAccountModal: React.FC = () => {
               关闭窗口
             </button>
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   );

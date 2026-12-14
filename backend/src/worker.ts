@@ -8,6 +8,9 @@ import { Notifications } from './notifications.js';
 import { Games } from './games.js';
 
 const signed = (s: MissionState) => s.states.some(m => m.mission_key === communitySignKey && m.is_get_award);
+const waitingForCommunity = (run: Run) => run.state === 'awaiting_verification' &&
+  run.steps.some(step => step.taskKind === 'community_sign' && step.state === 'awaiting_verification');
+const needsExecution = (step: Api['RunStep']) => ['pending', 'awaiting_verification', 'outcome_unknown'].includes(step.state);
 export class Worker {
   readonly locks = new Set<string>();
   private ticking = false;
@@ -18,14 +21,29 @@ export class Worker {
   run(runId: string) { const r = this.store.get<Run>('run', runId); if (!r) throw new Fault(404, 'NOT_FOUND', '运行记录不存在'); return r; }
   operation(operationId: string): Api['CredentialOperation'] { const o = this.store.get<Api['CredentialOperation']>('credential_operation', operationId); if (!o) throw new Fault(404, 'NOT_FOUND', '凭据操作不存在'); return { ...o, account: this.accounts.get(o.accountId) }; }
   event(run: Run, message: string, level: Api['RunEvent']['level'] = 'info', stepId: string | null = null) { const e: Api['RunEvent'] = { id: id(), runId: run.id, level, message, stepId, createdAt: iso() }; this.store.put('event', e.id, e); }
-  create(accountId: string, input: Api['RunRequest'], source: Run['source'] = 'manual', parentRunId: string | null = null) {
+  create(accountId: string, input: Api['RunRequest'], source: Run['source'] = 'manual', parentRunId: string | null = null): Run {
+    this.challenges.expire();
     const a = this.accounts.get(accountId); this.accounts.validatePreferences(input.communityIds, input.taskKinds);
     if (input.taskKinds.some(kind => kind !== 'game_sign') && !a.communitySignSupported) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '当前登录会话无法提交米游币签到，可查询余额和任务进度');
     if (!a.enabled) throw new Fault(409, 'ACCOUNT_DISABLED', '账号已停用');
     if ((input.taskKinds.some(k => k !== 'game_sign') && input.communityIds.some(x => !a.communityIds.includes(x))) || input.taskKinds.some(x => !a.taskKinds.includes(x))) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '请先在账号偏好中启用所选任务');
+    const runs = this.store.all<Run>('run').filter(r => r.accountId === accountId && r.businessDate === day());
+    const waiting = runs.find(waitingForCommunity);
+    if (waiting && input.taskKinds.includes('community_sign')) {
+      if (!input.taskKinds.includes('game_sign') || waiting.taskKinds.includes('game_sign')) return waiting;
+      input = { ...input, taskKinds: ['game_sign'], communityIds: [] };
+    }
     const gameRoleIds = input.gameRoleIds ?? a.gameRoleIds ?? [];
-    const same = (r: Run) => r.accountId === accountId && r.businessDate === day() && r.state !== 'canceled' && [...r.communityIds].sort().join() === [...input.communityIds].sort().join() && [...r.taskKinds].sort().join() === [...input.taskKinds].sort().join() && [...(r.gameRoleIds ?? [])].sort().join() === [...gameRoleIds].sort().join();
-    const existing = this.store.all<Run>('run').find(same); if (existing && source !== 'retry') return existing;
+    const same = (r: Run) => r.state !== 'canceled' && [...r.communityIds].sort().join() === [...input.communityIds].sort().join() && [...r.taskKinds].sort().join() === [...input.taskKinds].sort().join() && [...(r.gameRoleIds ?? [])].sort().join() === [...gameRoleIds].sort().join();
+    const existing = runs.find(same);
+    if (existing && source !== 'retry') {
+      const retryCommunity = source === 'manual' && existing.steps.some(step => step.taskKind === 'community_sign' && step.state === 'failed') &&
+        (existing.error?.code === 'CHALLENGE_EXPIRED' || (input.taskKinds.length === 1 && existing.state === 'failed'));
+      if (!retryCommunity) return existing;
+      this.accounts.requireIdle(accountId);
+      source = 'retry';
+      parentRunId = existing.id;
+    }
     if (a.activeCredentialOperationId || this.locks.has(accountId)) throw new Fault(409, 'ACCOUNT_BUSY', '账号正在执行其他操作');
     const r: Run = { id: id(), accountId, source, parentRunId, businessDate: day(), state: 'queued', communityIds: input.communityIds, taskKinds: input.taskKinds, gameRoleIds, challengeId: null, steps: input.communityIds.flatMap(communityId => input.taskKinds.filter(k => k !== 'game_sign').map(taskKind => ({ id: id(), communityId, taskKind, state: 'pending' as const, message: '等待执行', rewardPoints: null, upstreamRetcode: null, startedAt: null, finishedAt: null }))), confirmedRewardPoints: 0, cancelRequestedAt: null, createdAt: iso(), startedAt: null, finishedAt: null, error: null };
     this.store.put('run', r.id, r); this.event(r, '任务已进入队列'); return r;
@@ -145,16 +163,30 @@ export class Worker {
     } finally { if (!['running', 'awaiting_verification'].includes(step.state)) step.finishedAt = iso(); }
   }
   private async executeRun(runId: string, proof?: string, proofPurpose: 'sign' | 'credentials' = 'sign') {
-    const r = this.run(runId); if (terminalRuns.has(r.state) || this.locks.has(r.accountId)) return;
-    if (this.store.all<Run>('run').some(x => x.id !== r.id && x.accountId === r.accountId && ['running', 'awaiting_verification'].includes(x.state))) return;
+    const r = this.run(runId);
+    if (terminalRuns.has(r.state)) return;
+    const gamesOnly = r.taskKinds.every(kind => kind === 'game_sign');
+    const blocked = this.store.all<Run>('run').some(x => x.id !== r.id && x.accountId === r.accountId &&
+      (x.state === 'running' || (x.state === 'awaiting_verification' && !(gamesOnly && waitingForCommunity(x)))));
+    if (blocked || this.locks.has(r.accountId)) {
+      if (proof) throw new Fault(409, 'ACCOUNT_BUSY', '账号正在执行其他操作，请稍后更新验证会话');
+      return;
+    }
     this.locks.add(r.accountId); r.state = 'running'; r.startedAt ??= iso(); this.store.put('run', r.id, r);
     try {
       if (!this.accounts.get(r.accountId).enabled || r.businessDate !== day()) throw new Fault(409, 'ACCOUNT_DISABLED', '账号停用或任务不属于今日');
-      let baseline = r.taskKinds.some(k => k !== 'game_sign') ? await this.checkCredentials(r.accountId, false, proofPurpose === 'credentials' ? proof : undefined) : undefined;
-      const gameSnapshot = r.taskKinds.includes('game_sign') ? await this.checkGameCredentials(r.accountId, proofPurpose === 'credentials' ? proof : undefined) : undefined;
+      // Finish the game work before even reading community missions. Resuming a
+      // community challenge must not require a second game API call.
+      let baseline: MissionState | undefined;
+      const resolveRoles = r.taskKinds.includes('game_sign') && !this.store.get('game_run_resolution', r.id);
+      const resumeStep = proof && !resolveRoles ? r.steps.find(s => s.state === 'awaiting_verification') : undefined;
+      const pendingGames = r.steps.filter(s => s.taskKind === 'game_sign' && needsExecution(s) && (!resumeStep || s.state !== 'outcome_unknown'));
+      const needsGames = resolveRoles || pendingGames.length > 0;
+      const credentialProof = proofPurpose === 'credentials' ? proof : undefined;
       if (proofPurpose === 'credentials') proof = undefined;
-      if (r.taskKinds.includes('game_sign') && !this.store.get('game_run_resolution', r.id)) {
-        const snapshot = gameSnapshot!;
+      const gameSnapshot = needsGames ? await this.checkGameCredentials(r.accountId, credentialProof) : undefined;
+      if (resolveRoles && gameSnapshot) {
+        const snapshot = gameSnapshot;
         const selected = r.gameRoleIds ?? [];
         if (selected.some(key => !snapshot.roles.some(x => x.id === key && x.executable))) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '所选角色未绑定此账号或无法自动签到，请刷新角色列表');
         const roles = snapshot.roles.filter(x => x.executable && (!selected.length || selected.includes(x.id)));
@@ -163,17 +195,25 @@ export class Worker {
         r.cancelRequestedAt = this.run(r.id).cancelRequestedAt ?? r.cancelRequestedAt;
         this.store.tx(() => { this.store.put('run', r.id, r); this.store.put('game_run_resolution', r.id, { resolved: true }); });
       }
-      for (const step of r.steps) {
-        if (['succeeded', 'already_completed', 'skipped', 'canceled'].includes(step.state)) continue;
+      const ordered = [
+        ...(resolveRoles ? r.steps.filter(s => s.taskKind === 'game_sign') : pendingGames),
+        ...r.steps.filter(s => s.taskKind !== 'game_sign')
+      ];
+      for (const step of ordered) {
+        if (!needsExecution(step)) continue;
         const current = this.run(r.id); if (current.cancelRequestedAt) { r.cancelRequestedAt = current.cancelRequestedAt; step.state = 'canceled'; step.message = '已停止后续步骤'; continue; }
         if (step.taskKind === 'game_sign') {
-          await this.executeGameStep(r, step, proof); proof = undefined;
+          await this.executeGameStep(r, step, step === resumeStep ? proof : undefined);
           r.cancelRequestedAt = this.run(r.id).cancelRequestedAt ?? r.cancelRequestedAt; this.store.put('run', r.id, r); this.event(r, step.message, ['failed', 'outcome_unknown'].includes(step.state) ? 'warning' : 'info', step.id); continue;
         }
+        baseline ??= await this.checkCredentials(r.accountId, false, needsGames ? undefined : credentialProof);
+        r.cancelRequestedAt = this.run(r.id).cancelRequestedAt;
+        if (r.cancelRequestedAt) { step.state = 'canceled'; step.message = '已停止社区签到'; continue; }
+        if (r.businessDate !== day()) throw new Fault(409, 'RUN_STATE_CONFLICT', '任务已跨过北京时间零点，请创建今日任务');
         const claim = this.previousClaim(r, step);
-        if (signed(baseline!)) { step.state = 'already_completed'; step.message = '已核对今日签到完成'; step.rewardPoints = 0; step.finishedAt = iso(); this.claim(r, step, 'confirmed'); continue; }
+        if (signed(baseline)) { step.state = 'already_completed'; step.message = '已核对今日签到完成'; step.rewardPoints = 0; step.finishedAt = iso(); this.claim(r, step, 'confirmed'); continue; }
         if (claim?.state === 'unknown' || claim?.state === 'confirmed' || step.state === 'outcome_unknown') { step.state = 'outcome_unknown'; step.message = '先前请求结果无法确认，不重复提交'; step.finishedAt = iso(); continue; }
-        const dailySign = baseline!.states.find(m => m.mission_key === communitySignKey);
+        const dailySign = baseline.states.find(m => m.mission_key === communitySignKey);
         // The official mission response can omit continuous_sign until the first check-in of the day.
         if (dailySign && dailySign.process >= 1) {
           step.state = 'skipped'; step.message = '签到任务已完成，奖励待领取，请在米游社 App 查看'; step.finishedAt = iso();
@@ -185,7 +225,7 @@ export class Worker {
         const p = this.accounts.private(r.accountId);
         let signAccepted = false;
         try {
-          const result = await this.upstream.sign(p.credentials, p.communityDevice ?? p.device, step.communityId, proof);
+          const result = await this.upstream.sign(p.credentials, p.communityDevice ?? p.device, step.communityId, step === resumeStep ? proof : undefined);
           signAccepted = true;
           const after = await this.upstream.missions(p.credentials, p.device); this.accounts.cache(r.accountId, after);
           step.upstreamRetcode = result.retcode;
@@ -194,7 +234,7 @@ export class Worker {
           step.rewardPoints = result.retcode === 0 ? Math.max(0, Math.min(result.points, after.total - baseline!.total, after.received - baseline!.received)) : 0;
           this.claim(r, step, 'confirmed'); baseline = after; proof = undefined;
         } catch (e) {
-          if (e instanceof NeedCaptcha) throw e;
+          if (e instanceof NeedCaptcha && !signAccepted) throw e;
           const f = fault(e);
           if (f.code === 'CHALLENGE_FAILED' && r.challengeId) throw f;
           if (signAccepted || ['UPSTREAM_OUTCOME_UNKNOWN', 'UPSTREAM_TIMEOUT'].includes(f.code)) {
@@ -217,11 +257,16 @@ export class Worker {
         if (r.cancelRequestedAt) { for (const s of r.steps) if (!['succeeded', 'already_completed'].includes(s.state)) { s.state = 'canceled'; s.message = '已取消待验证步骤'; this.claim(r, s, 'retryable'); } this.finish(r); return; }
         const purpose = r.steps.some(s => s.state === 'running') ? 'sign' : 'credentials';
         const c = this.challenges.create('run', r.id, purpose === 'sign' ? (r.steps.some(s => s.state === 'running' && s.taskKind === 'game_sign') ? 'game_sign' : 'community_sign') : 'credential_refresh', e.spec, p => this.executeRun(r.id, p, purpose), () => this.run(r.id).state === 'awaiting_verification', challengeId => { const x = this.run(r.id); x.challengeId = challengeId; this.store.put('run', x.id, x); }, () => { const x = this.run(r.id); for (const s of x.steps) if (s.state === 'awaiting_verification') { s.state = 'failed'; s.message = '人工验证已过期'; s.finishedAt = iso(); this.claim(x, s, 'retryable'); } x.error = new Fault(410, 'CHALLENGE_EXPIRED', '人工验证会话已过期').view(); this.finish(x); });
-        const step = r.steps.find(s => s.state === 'running' || s.state === 'pending'); if (step) { step.state = 'awaiting_verification'; step.message = '等待用户手动完成验证'; }
+        const step = r.steps.find(s => s.state === 'running') ?? r.steps.find(s => s.state === 'awaiting_verification' || s.state === 'pending');
+        if (step) {
+          step.state = 'awaiting_verification';
+          step.message = '等待用户手动完成验证';
+          this.event(r, step.message, 'warning', step.id);
+        }
         r.state = 'awaiting_verification'; r.challengeId = c.id; this.store.put('run', r.id, r); this.notifications.queue('run-action:' + r.id, '米游社任务需要人工验证', `运行 ${r.id} 等待你进入面板完成验证。`);
       } else {
         const f = fault(e); if (f.code === 'CHALLENGE_FAILED' && r.challengeId) { r.state = 'awaiting_verification'; for (const s of r.steps) if (s.state === 'running') s.state = 'awaiting_verification'; this.store.put('run', r.id, r); throw f; }
-        r.error = f.view(); for (const s of r.steps) if (!['succeeded', 'already_completed'].includes(s.state)) { s.state = 'failed'; s.message = f.message; s.finishedAt = iso(); }
+        r.error = f.view(); for (const s of r.steps) if (['running', 'pending', 'awaiting_verification'].includes(s.state)) { s.state = 'failed'; s.message = f.message; s.finishedAt = iso(); }
         if (f.code === 'ACCOUNT_REAUTH_REQUIRED') this.accounts.mark(r.accountId, 'reauth_required'); this.finish(r);
       }
     } finally { this.locks.delete(r.accountId); }

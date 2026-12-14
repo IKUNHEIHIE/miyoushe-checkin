@@ -9,7 +9,6 @@ import {
   CheckSquare,
   Play,
   ExternalLink,
-  Clock,
   CheckCircle2,
   AlertTriangle
 } from 'lucide-react';
@@ -19,14 +18,11 @@ import {
   type Account,
   ACCOUNT_STATUS_LABELS,
   type AccountStatus,
-  CREDENTIAL_STATUS_LABELS,
   type CredentialOperationKind
 } from '../types/openapi';
 import {
-  formatRemainingDuration,
   formatShanghaiDateTime,
-  generateIdempotencyKey,
-  getNowMs
+  generateIdempotencyKey
 } from '../utils/format';
 
 interface BatchItemResult {
@@ -40,7 +36,6 @@ interface BatchItemResult {
 
 export const AccountsPage: React.FC = () => {
   const {
-    capabilities,
     openAddAccount,
     openReloginAccount,
     enqueueChallenge,
@@ -63,13 +58,6 @@ export const AccountsPage: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<Account | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => getNowMs());
-
-  useEffect(() => {
-    const t = setInterval(() => setNowMs(getNowMs()), 5000);
-    return () => clearInterval(t);
-  }, []);
-
   const updateAccountInList = useCallback((updated: Account) => {
     setAccounts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
   }, []);
@@ -96,7 +84,7 @@ export const AccountsPage: React.FC = () => {
             detail:
               op.kind === 'check'
                 ? '登录状态检查通过，当前凭据有效'
-                : '已重新获取工作 Cookie（注意：不代表根凭据永久续期）'
+                : '已刷新游戏凭据（注意：不代表根凭据永久续期）'
           };
         }
         if (op.state === 'awaiting_verification') {
@@ -178,8 +166,7 @@ export const AccountsPage: React.FC = () => {
       updateAccountInList(res.data);
       pushToast({
         type: 'success',
-        title: res.data.enabled ? `已启用「${acc.nickname}」自动调度` : `已暂停「${acc.nickname}」自动调度`,
-        message: '暂停自动任务调度仅停止定时触发，不等于退出该米游社账号登录。'
+        title: res.data.enabled ? `已启用「${acc.nickname}」` : `已停用「${acc.nickname}」`
       });
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -288,7 +275,7 @@ export const AccountsPage: React.FC = () => {
     pushToast({
       type: 'info',
       title: '未找到待验证会话',
-      message: '请点击「检查登录状态」或「重新获取工作 Cookie」发起操作。'
+      message: '请点击「检查登录状态」或「刷新游戏凭据」发起操作。'
     });
   };
 
@@ -303,7 +290,7 @@ export const AccountsPage: React.FC = () => {
       action === 'check'
         ? '批量检查登录状态'
         : action === 'refresh_cookie'
-          ? '批量重新获取工作 Cookie'
+          ? '批量刷新游戏凭据'
           : '批量立即执行签到';
 
     for (const acc of selectedAccounts) {
@@ -442,18 +429,8 @@ export const AccountsPage: React.FC = () => {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <div className="eyebrow-row">
-            <span className="badge badge-cobalt">多账号隔离管理</span>
-            {capabilities?.rootCredentialRenewal === false && (
-              <span className="badge badge-slate">
-                不支持根凭据长期自动续期 · 不承诺永不掉号
-              </span>
-            )}
-          </div>
-          <h1 className="page-title">米游社账号列表</h1>
-          <p className="page-subtitle">
-            管理本实例下的多个米游社账号。注意：<strong>自动调度启用开关</strong>与<strong>账号登录凭据状态</strong>相互独立；暂停自动任务不等于退出登录。
-          </p>
+          <h1 className="page-title">账号管理</h1>
+          <p className="page-subtitle">检查登录状态，管理各账号的签到计划。</p>
         </div>
 
         <div className="button-row">
@@ -491,28 +468,25 @@ export const AccountsPage: React.FC = () => {
             onChange={(e) => setStatusFilter(e.target.value as AccountStatus | '')}
           >
             <option value="">全部登录状态</option>
-            <option value="active">登录有效 (active)</option>
-            <option value="reauth_required">需要重新登录 (reauth_required)</option>
-            <option value="verification_required">等待人工验证 (verification_required)</option>
-            <option value="unknown">状态待检查 (unknown)</option>
+            <option value="active">登录有效</option>
+            <option value="reauth_required">需要重新登录</option>
+            <option value="verification_required">等待人工验证</option>
+            <option value="unknown">状态待检查</option>
           </select>
 
           <select
-            aria-label="按自动调度启用状态筛选"
+            aria-label="按账号启用状态筛选"
             className="form-select form-select-sm"
             value={enabledFilter}
             onChange={(e) => setEnabledFilter(e.target.value)}
           >
-            <option value="">全部调度开关状态</option>
-            <option value="true">已开启自动调度</option>
-            <option value="false">已暂停自动调度</option>
+            <option value="">全部账号状态</option>
+            <option value="true">已启用</option>
+            <option value="false">已停用</option>
           </select>
         </div>
 
         <div className="toolbar-batch">
-          <span className="text-xs text-muted">
-            批量操作（逐个调用并汇总明细，验证依次弹出）：
-          </span>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -527,7 +501,7 @@ export const AccountsPage: React.FC = () => {
             disabled={selectedIds.size === 0 || batchRunning}
             onClick={() => void handleBatchOperation('refresh_cookie')}
           >
-            <RefreshCw size={14} /> 重新获取工作 Cookie
+            <RefreshCw size={14} /> 刷新游戏凭据
           </button>
           <button
             type="button"
@@ -546,13 +520,12 @@ export const AccountsPage: React.FC = () => {
           <div className="panel-header">
             <div>
               <h2 className="panel-title">
-                {batchSummary.actionLabel} · 逐账号执行结果汇总
+                {batchSummary.actionLabel} · 结果汇总
               </h2>
               <p className="panel-desc">
                 成功：{batchSummary.results.filter((r) => r.outcome === 'succeeded').length} 项 ·
                 等待验证：{batchSummary.results.filter((r) => r.outcome === 'awaiting_verification').length} 项 ·
                 失败：{batchSummary.results.filter((r) => r.outcome === 'failed').length} 项
-                （绝不以“全部成功”掩盖部分失败或待验证项）
               </p>
             </div>
             <button
@@ -647,18 +620,18 @@ export const AccountsPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="account-meta-row mono">
-                      <span>手机号: {acc.phoneMasked}</span>
+                      <span>{acc.phoneMasked}</span>
                       <span>·</span>
-                      <span>通行证 ID (aid): {acc.uid}</span>
+                      <span>UID {acc.uid}</span>
                     </div>
                   </div>
                 </div>
 
                 {/* Independent Schedule Enabled Toggle */}
                 <div className="schedule-switch-box">
-                  <label className="switch-label" title="暂停自动任务不等于退出账号登录">
+                  <label className="switch-label" title="启用或停用账号">
                     <span className="switch-text">
-                      {acc.enabled ? '自动任务已启用' : '自动任务已暂停'}
+                      {acc.enabled ? '账号已启用' : '账号已停用'}
                     </span>
                     <input
                       type="checkbox"
@@ -672,40 +645,8 @@ export const AccountsPage: React.FC = () => {
 
               {acc.remark && <p className="account-remark">备注：{acc.remark}</p>}
 
-              {/* Dual-Track Credential Telemetry Gauge */}
-              <div className="credential-telemetry-box">
-                <div className="cred-item">
-                  <span className="cred-label">凭据状态</span>
-                  <span className="cred-value">{CREDENTIAL_STATUS_LABELS[acc.credential.status]}</span>
-                </div>
-                <div className="cred-item">
-                  <span className="cred-label">最近检查时间（非续期时间）</span>
-                  <span className="cred-value mono">
-                    {formatShanghaiDateTime(acc.credential.lastCheckedAt)}
-                  </span>
-                </div>
-                <div className="cred-item">
-                  <span className="cred-label">Cookie 保存期限（可能提前失效）</span>
-                  <span className="cred-value mono">
-                    {acc.credential.cookieStorageExpiresAt ? (
-                      <>
-                        <Clock size={12} style={{ display: 'inline', marginRight: 4 }} />
-                        {formatRemainingDuration(acc.credential.cookieStorageExpiresAt, nowMs)} (至{' '}
-                        {formatShanghaiDateTime(acc.credential.cookieStorageExpiresAt)})
-                      </>
-                    ) : (
-                      '无有效 Cookie 保存期限'
-                    )}
-                  </span>
-                </div>
-                <div className="cred-item">
-                  <span className="cred-label">根凭据 (stoken_v2) 有效期</span>
-                  <span className="cred-value text-muted">
-                    {acc.credential.rootExpiresAt
-                      ? formatShanghaiDateTime(acc.credential.rootExpiresAt)
-                      : '根凭据有效期未知（不计算虚假天数）'}
-                  </span>
-                </div>
+              <div className="account-checked">
+                上次检查 {formatShanghaiDateTime(acc.credential.lastCheckedAt)}
               </div>
 
               {/* Action Buttons Row */}
@@ -728,7 +669,7 @@ export const AccountsPage: React.FC = () => {
                     onClick={() => void handleSingleCredentialOp(acc, 'refresh_cookie')}
                   >
                     <RefreshCw size={13} className={busy === 'refresh_cookie' ? 'spin' : ''} />
-                    重新获取工作 Cookie
+                    刷新游戏凭据
                   </button>
 
                   {acc.status === 'reauth_required' ? (

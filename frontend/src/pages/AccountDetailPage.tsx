@@ -14,6 +14,7 @@ import {
 import { apiClient, ApiClientError } from '../api/client';
 import { useApp } from '../context/AppContext';
 import { GameBenefitsPanel } from '../components/GameBenefitsPanel';
+import { CommunitySignButton, communityVerification } from '../components/CommunitySignButton';
 import {
   type Account,
   ACCOUNT_STATUS_LABELS,
@@ -30,7 +31,8 @@ import {
   formatRemainingDuration,
   formatShanghaiDateTime,
   generateIdempotencyKey,
-  getNowMs
+  getNowMs,
+  shanghaiDay
 } from '../utils/format';
 
 export const AccountDetailPage: React.FC = () => {
@@ -51,6 +53,7 @@ export const AccountDetailPage: React.FC = () => {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [activeCredOp, setActiveCredOp] = useState<CredentialOperation | null>(null);
   const [activeRun, setActiveRun] = useState<Run | null>(null);
+  const [communityRun, setCommunityRun] = useState<Run | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiClientError | null>(null);
@@ -157,15 +160,13 @@ export const AccountDetailPage: React.FC = () => {
         setActiveCredOp(null);
       }
 
-      if (acc.activeRunId) {
-        try {
-          const rRes = await apiClient.getRun(acc.activeRunId);
-          setActiveRun(rRes.data);
-        } catch {
-          setActiveRun(null);
-        }
-      } else {
+      try {
+        const history = await apiClient.listRuns({ accountId, dateFrom: shanghaiDay(), limit: 50 });
+        setActiveRun(history.data.items.find(item => item.id === acc.activeRunId) ?? null);
+        setCommunityRun(history.data.items.find(item => item.taskKinds.includes('community_sign')) ?? null);
+      } catch {
         setActiveRun(null);
+        setCommunityRun(null);
       }
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -179,6 +180,25 @@ export const AccountDetailPage: React.FC = () => {
   useEffect(() => {
     void loadAll();
   }, [loadAll, accountsVersionTrigger]);
+
+  useEffect(() => {
+    if (!activeRun) return;
+    let current = true;
+    const timer = setInterval(async () => {
+      try {
+        const { data } = await apiClient.getRun(activeRun.id);
+        if (!current) return;
+        if (['queued', 'running', 'awaiting_verification'].includes(data.state)) {
+          setActiveRun(data);
+          if (data.taskKinds.includes('community_sign')) setCommunityRun(data);
+        } else {
+          setActiveRun(null);
+          void loadAll();
+        }
+      } catch { /* Retry on the next poll. */ }
+    }, 3000);
+    return () => { current = false; clearInterval(timer); };
+  }, [activeRun?.id, loadAll]);
 
   // Poll active CredentialOperation if queued/running
   useEffect(() => {
@@ -209,7 +229,7 @@ export const AccountDetailPage: React.FC = () => {
               title:
                 res.data.kind === 'check'
                   ? '登录状态检查完成'
-                  : '已重新获取工作 Cookie',
+                  : '已刷新游戏凭据',
               message: '账号状态快照已更新。'
             });
           }
@@ -250,7 +270,7 @@ export const AccountDetailPage: React.FC = () => {
       } else if (pollRes.data.state === 'succeeded') {
         pushToast({
           type: 'success',
-          title: kind === 'check' ? '登录状态检查通过' : '已重新获取工作 Cookie',
+          title: kind === 'check' ? '登录状态检查通过' : '已刷新游戏凭据',
           message:
             kind === 'refresh_cookie'
               ? '工作 Cookie 已更新（注：不代表根凭据长期续期）。'
@@ -407,13 +427,13 @@ export const AccountDetailPage: React.FC = () => {
     }
   };
 
-  const handleImmediateRun = async (communityOnly = false) => {
+  const handleImmediateRun = async () => {
     if (!account || startingRun) return;
     setStartingRun(true);
     try {
       const res = await apiClient.createAccountRun(
         account.id,
-        communityOnly ? { communityIds: account.communityIds, taskKinds: ['community_sign'], gameRoleIds: [] } : {
+        {
           communityIds: communityIdsDraft.length > 0 ? communityIdsDraft : [2],
           taskKinds: taskKindsDraft.length > 0 ? taskKindsDraft : ['community_sign'],
           gameRoleIds: gameRoleIdsDraft
@@ -423,8 +443,8 @@ export const AccountDetailPage: React.FC = () => {
       createRunKeyRef.current = generateIdempotencyKey();
       pushToast({
         type: 'info',
-        title: '已发起立即执行任务',
-        message: `任务 (${res.data.id.slice(0, 8)}...) 已进入队列，正在跳转至执行详情监控进度。`
+        title: '签到已提交',
+        message: '可以在签到记录中查看进度。'
       });
       navigate(`/runs?runId=${res.data.id}`);
     } catch (err) {
@@ -446,8 +466,10 @@ export const AccountDetailPage: React.FC = () => {
     if (!account || startingRun || savingAccount) return;
     setStartingRun(true);
     try {
-      const updated = await apiClient.updateAccount(account.id, { version: account.version, taskKinds: taskKindsDraft, gameRoleIds: gameRoleIdsDraft });
-      syncAccountToDraft(updated.data);
+      if (!waitingOnCommunity) {
+        const updated = await apiClient.updateAccount(account.id, { version: account.version, taskKinds: taskKindsDraft, gameRoleIds: gameRoleIdsDraft });
+        syncAccountToDraft(updated.data);
+      }
       const run = await apiClient.createAccountRun(account.id, { communityIds: [], taskKinds: ['game_sign'], gameRoleIds: gameRoleIdsDraft });
       navigate(`/runs?runId=${run.data.id}`);
     } catch (err) { if (err instanceof ApiClientError) pushToast({ type: 'error', title: '签到福利未启动', message: err.message, requestId: err.requestId }); }
@@ -525,12 +547,16 @@ export const AccountDetailPage: React.FC = () => {
     }
   ];
   const canSubmitCommunitySign = account.communitySignSupported !== false;
-  const shanghaiDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(nowMs);
+  const shanghaiDate = shanghaiDay(nowMs);
   const hasTodayMissions = !!missions?.fetchedAt && missions.businessDate === shanghaiDate;
   const dailySign = hasTodayMissions ? missions?.missions.find(m => m.kind === 'community_sign') : undefined;
-  const dailySignStatus = !hasTodayMissions ? '待查询' : dailySign?.rewardClaimed ? '已打卡' : dailySign?.completed ? '待领奖' : '今日未确认';
+  const verification = communityVerification(communityRun);
+  const waitingOnCommunity = communityVerification(activeRun) === 'pending';
+  const dailySignStatus = dailySign?.rewardClaimed ? '已打卡' : dailySign?.completed ? '待领奖' :
+    verification === 'pending' ? '等待人机验证' : verification === 'expired' ? '验证已过期' : hasTodayMissions ? '待打卡' : '待查询';
   const accountBusy = !!account.activeRunId || !!account.activeCredentialOperationId;
-  const canStartCoinSign = canSubmitCommunitySign && account.taskKinds.includes('community_sign') && account.enabled && account.status === 'active' && !accountBusy;
+  const canStartCoinSign = canSubmitCommunitySign && account.taskKinds.includes('community_sign') && account.enabled &&
+    (waitingOnCommunity || (account.status === 'active' && !accountBusy));
 
   return (
     <div className="page-container">
@@ -569,7 +595,7 @@ export const AccountDetailPage: React.FC = () => {
         <div className="alert-banner alert-warning mb-5" role="region" aria-label="活动操作等待人工验证">
           <ShieldAlert size={20} />
           <div className="flex-1">
-            <strong>当前账号有正在等待人工验证的操作</strong>
+            <strong>需要你完成人机验证</strong>
             <p>完成验证后，面板会继续处理。</p>
           </div>
           <button
@@ -656,7 +682,7 @@ export const AccountDetailPage: React.FC = () => {
         )}
 
         {schedule && (
-          <div className="form-stack">
+          <div className="schedule-form">
             <div className="time-picker-row">
               <label className="checkbox-inline">
                 <input type="checkbox" checked={schedEnabledDraft}
@@ -664,7 +690,7 @@ export const AccountDetailPage: React.FC = () => {
                 开启自动签到
               </label>
               <div className="form-group">
-                <label htmlFor="account-sign-time" className="form-label">每天签到时间（北京时间）</label>
+                <label htmlFor="account-sign-time" className="form-label">每天（北京时间）</label>
                 <input id="account-sign-time" type="time" className="form-input"
                   value={`${formatPadTwo(schedHourDraft)}:${formatPadTwo(schedMinuteDraft)}`}
                   onChange={event => {
@@ -699,6 +725,7 @@ export const AccountDetailPage: React.FC = () => {
         enabled={taskKindsDraft.includes('game_sign')}
         selectedIds={gameRoleIdsDraft}
         busy={savingAccount || startingRun || !!account.activeRunId || !!account.activeCredentialOperationId}
+        canSignWhileWaiting={waitingOnCommunity && !startingRun && !savingAccount && account.taskKinds.includes('game_sign') && !account.activeCredentialOperationId}
         onEnabledChange={() => toggleTaskDraft('game_sign', !!capabilities?.tasks.some(t => t.kind === 'game_sign' && t.executable))}
         onSelectionChange={setGameRoleIdsDraft}
         onSave={() => void handleSaveAccountPreferences()}
@@ -787,7 +814,6 @@ export const AccountDetailPage: React.FC = () => {
                           onChange={() => toggleCommunityDraft(c.id, c.executable)}
                         />
                         <strong>{c.name}</strong>
-                        <span className="mono text-xs text-muted">(ID: {c.id})</span>
                       </div>
                       <div className="cap-opt-right">
                         {c.executable ? (
@@ -806,10 +832,10 @@ export const AccountDetailPage: React.FC = () => {
 
             <div className="form-group">
               <span className="form-label">
-                选择每日任务（签到福利领取游戏奖励；社区签到领取米游币）
+                选择每日任务
               </span>
               <div className="capability-list">
-                {tasksList.map((t) => {
+                {tasksList.filter(t => t.executable).map((t) => {
                   const checked = taskKindsDraft.includes(t.kind);
                   const executable = t.executable && (t.kind !== 'community_sign' || canSubmitCommunitySign);
                   return (
@@ -826,9 +852,8 @@ export const AccountDetailPage: React.FC = () => {
                         />
                         <div>
                           <strong>{t.label}</strong>{' '}
-                          <span className="mono text-xs text-muted">({t.kind})</span>
                           {t.requiresExplicitOptIn && (
-                            <span className="badge badge-amber ml-2">需显式开启 (Opt-in)</span>
+                            <span className="badge badge-amber ml-2">手动开启</span>
                           )}
                           {t.blockedReason && (
                             <div className="text-xs text-muted mt-1">{t.blockedReason}</div>
@@ -855,7 +880,7 @@ export const AccountDetailPage: React.FC = () => {
                   checked={enabledDraft}
                   onChange={(e) => setEnabledDraft(e.target.checked)}
                 />
-                <span>启用该账号参与自动任务调度（关闭仅暂停定时任务，不退出账号登录）</span>
+                <span>启用账号，允许手动和自动签到</span>
               </label>
 
               <label className="checkbox-inline mt-2">
@@ -864,7 +889,7 @@ export const AccountDetailPage: React.FC = () => {
                   checked={autoRefreshDraft}
                   onChange={(e) => setAutoRefreshDraft(e.target.checked)}
                 />
-                <span>允许任务前按需自动换取工作 Cookie（失败时不无限循环重试）</span>
+                <span>自动刷新游戏凭据</span>
               </label>
             </div>
 
@@ -937,15 +962,10 @@ export const AccountDetailPage: React.FC = () => {
             </div>
           </div>
 
-          {canStartCoinSign && !dailySign?.completed && !dailySign?.rewardClaimed && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm mb-3"
-              disabled={startingRun || refreshingMissions}
-              onClick={() => void handleImmediateRun(true)}
-            >
-              <Play size={14} /> {startingRun ? '正在提交…' : '立即打卡领米游币'}
-            </button>
+          {canStartCoinSign && (waitingOnCommunity || (!dailySign?.completed && !dailySign?.rewardClaimed)) && (
+            <div className="button-row mb-3">
+              <CommunitySignButton account={account} run={communityRun} disabled={startingRun || refreshingMissions} refresh={loadAll} />
+            </div>
           )}
           {(!canSubmitCommunitySign || account.status === 'reauth_required') && (
             <div className="button-row mb-3">
@@ -954,7 +974,7 @@ export const AccountDetailPage: React.FC = () => {
               </button>
             </div>
           )}
-          {canStartCoinSign && <p className="form-hint mb-3">{schedule?.enabled ? '米游币打卡已加入每日服务器计划。' : '在上方开启「每日计划」，即可由服务器自动打卡。'}</p>}
+          {canStartCoinSign && <p className="form-hint mb-3">{schedule?.enabled ? '米游币打卡已加入每日服务器计划。' : '在上方开启自动签到后，服务器会每天打卡。'}</p>}
           {dailySignStatus === '待领奖' && <p className="form-hint mb-3">可到米游社 App → 我的 → 米游币查看奖励。</p>}
           {hasTodayMissions && !!missions?.missions.length && (
             <div className="table-wrap">
@@ -985,10 +1005,7 @@ export const AccountDetailPage: React.FC = () => {
             <div>
 
               <p className="panel-desc">
-                严格区分工作 Cookie 本地保存期限与根凭据有效期；
-                {capabilities?.rootCredentialRenewal === false && (
-                  <strong>当前不支持根凭据长期自动续期，不承诺永久登录或永不掉号。</strong>
-                )}
+                游戏凭据可按需刷新。米游社登录失效后，请重新登录。
               </p>
             </div>
             <div className="button-row">
@@ -1008,7 +1025,7 @@ export const AccountDetailPage: React.FC = () => {
                 onClick={() => void handleStartCredOp('refresh_cookie')}
               >
                 <RefreshCw size={14} className={credOpBusy === 'refresh_cookie' ? 'spin' : ''} />
-                重新获取工作 Cookie
+                刷新游戏凭据
               </button>
               <button
                 type="button"
@@ -1029,7 +1046,7 @@ export const AccountDetailPage: React.FC = () => {
             </div>
 
             <div className="telemetry-item">
-              <span className="telemetry-label">最近检查时间（注：不是最后续期时间）</span>
+              <span className="telemetry-label">上次检查</span>
               <span className="telemetry-value mono">
                 {formatShanghaiDateTime(account.credential.lastCheckedAt)}
               </span>
@@ -1059,7 +1076,7 @@ export const AccountDetailPage: React.FC = () => {
                 {account.credential.rootExpiresAt ? (
                   formatShanghaiDateTime(account.credential.rootExpiresAt)
                 ) : (
-                  <strong>根凭据有效期未知（不计算虚假剩余天数）</strong>
+                  <strong>根凭据有效期未知</strong>
                 )}
               </span>
             </div>
@@ -1070,7 +1087,7 @@ export const AccountDetailPage: React.FC = () => {
               <span>
                 最近凭据操作 (<code>{activeCredOp.id.slice(0, 8)}...</code>)：类型{' '}
                 <strong>
-                  {activeCredOp.kind === 'check' ? '检查登录状态' : '重新获取工作 Cookie'}
+                  {activeCredOp.kind === 'check' ? '检查登录状态' : '刷新游戏凭据'}
                 </strong>{' '}
                 · 状态 <code>{activeCredOp.state}</code>
                 {activeCredOp.error ? ` · 错误：${activeCredOp.error.message}` : ''}

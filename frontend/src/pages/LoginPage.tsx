@@ -1,18 +1,19 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { LogIn, Lock, User, AlertTriangle, Info } from 'lucide-react';
+import { LogIn, Lock, User, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
+import { Brand } from '../components/Brand';
 import { useApp } from '../context/AppContext';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const {
     setSessionData,
-    setInitializedState,
-    pushToast
+    setInitializedState
   } = useApp();
 
   const [username, setUsername] = useState('');
+  const [visible, setVisible] = useState(false);
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorInfo, setErrorInfo] = useState<{
@@ -33,11 +34,6 @@ export const LoginPage: React.FC = () => {
         password
       });
       setSessionData(res.data);
-      pushToast({
-        type: 'success',
-        title: '管理员面板登录成功',
-        message: `欢迎回来，${res.data.admin.username}。CSRF 令牌已安全载入内存。`
-      });
       navigate('/', { replace: true });
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -62,27 +58,12 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="auth-page-layout">
-      <div className="auth-card">
+    <main className="auth-page-layout auth-landscape">
+      <section className="auth-card">
+        <Brand />
         <div className="auth-card-header">
-          <div className="eyebrow-row">
-            <span className="badge badge-cobalt">面板管理员认证</span>
-            <span className="badge badge-slate">HttpOnly Cookie + 内存 CSRF</span>
-          </div>
-          <h1 className="auth-title">登录米游社自托管签到面板</h1>
-          <p className="auth-subtitle">
-            此页面用于验证<strong>本实例面板管理员身份</strong>（用户名与密码），与进入面板后添加米游社账号的<strong>手机号短信登录</strong>是两套完全独立的流程。
-          </p>
-        </div>
-
-        <div className="alert-banner alert-info mb-4">
-          <Info size={18} />
-          <div>
-            <strong>独立认证说明</strong>
-            <p>
-              面板管理员会话通过同域 <code>HttpOnly Cookie</code> 维护；前端不拼接 Cookie，CSRF 令牌仅存内存。
-            </p>
-          </div>
+          <h1 className="auth-title">欢迎回来</h1>
+          <p className="auth-subtitle">登录管理面板，查看今天的签到和奖励。</p>
         </div>
 
         {errorInfo && (
@@ -101,7 +82,7 @@ export const LoginPage: React.FC = () => {
         <form onSubmit={(e) => void handleSubmit(e)} className="form-stack">
           <div className="form-group">
             <label htmlFor="admin-username-input" className="form-label">
-              面板管理员用户名
+              管理员用户名
             </label>
             <div className="input-icon-wrap">
               <User size={16} className="input-icon" />
@@ -110,7 +91,7 @@ export const LoginPage: React.FC = () => {
                 type="text"
                 autoComplete="username"
                 className="form-input"
-                placeholder="请输入面板管理员用户名"
+                placeholder="输入用户名"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -120,20 +101,24 @@ export const LoginPage: React.FC = () => {
 
           <div className="form-group">
             <label htmlFor="admin-password-input" className="form-label">
-              面板管理员密码
+              管理员密码
             </label>
             <div className="input-icon-wrap">
               <Lock size={16} className="input-icon" />
               <input
                 id="admin-password-input"
-                type="password"
+                type={visible ? 'text' : 'password'}
                 autoComplete="current-password"
                 className="form-input"
-                placeholder="请输入面板管理员密码"
+                placeholder="输入密码"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
               />
+              <button className="icon-btn reveal" type="button" aria-label={visible ? '隐藏密码' : '显示密码'}
+                onClick={() => setVisible(value => !value)}>
+                {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
             </div>
           </div>
 
@@ -143,10 +128,10 @@ export const LoginPage: React.FC = () => {
             disabled={submitting || !username.trim() || !password}
           >
             <LogIn size={16} />
-            {submitting ? '正在验证管理员身份...' : '登录管理面板'}
+            {submitting ? '登录中…' : '登录面板'}
           </button>
         </form>
-      </div>
-    </div>
+      </section>
+    </main>
   );
 };

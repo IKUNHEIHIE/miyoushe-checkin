@@ -555,12 +555,12 @@ export interface Dashboard {
 export const RUN_STATE_LABELS: Record<RunState, string> = {
   queued: '排队中',
   running: '执行中',
-  awaiting_verification: '等待你完成验证',
+  awaiting_verification: '待验证',
   succeeded: '已确认完成',
-  partially_succeeded: '部分完成，查看失败步骤',
+  partially_succeeded: '部分完成',
   failed: '执行失败',
-  outcome_unknown: '结果待核对，不自动重复执行',
-  canceled: '已停止后续步骤，已执行操作不会回滚'
+  outcome_unknown: '待核对',
+  canceled: '已取消'
 };
 
 export const STEP_STATE_LABELS: Record<StepState, string> = {

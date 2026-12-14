@@ -12,30 +12,44 @@ export class Challenges {
     this.records.set(view.id, { view, spec, resume, active, onRenew, onExpire, busy: false }); return view;
   }
   private record(challengeId: string) { const r = this.records.get(challengeId); if (!r) throw new Fault(410, 'CHALLENGE_EXPIRED', '验证会话已失效，请重新开始'); return r; }
-  get(challengeId: string) { const r = this.record(challengeId); if (Date.parse(r.view.expiresAt) <= Date.now()) { r.view.state = 'expired'; throw new Fault(410, 'CHALLENGE_EXPIRED', '验证会话已过期'); } return r.view; }
+  get(challengeId: string) {
+    const r = this.record(challengeId);
+    if (Date.parse(r.view.expiresAt) <= Date.now()) {
+      this.expire();
+      throw new Fault(410, 'CHALLENGE_EXPIRED', '验证会话已过期');
+    }
+    return r.view;
+  }
   async submit(challengeId: string, submission: Api['ChallengeSubmission']): Promise<Api['ChallengeReceipt']> {
     const r = this.record(challengeId); this.get(challengeId);
     if (r.view.state !== 'pending' || !r.active() || r.busy) throw new Fault(409, 'FLOW_STATE_CONFLICT', '验证会话已被处理，请刷新操作状态');
     if (r.view.version !== submission.version) throw new Fault(422, 'CHALLENGE_UNSUPPORTED', '验证版本不匹配');
     r.busy = true;
     try {
-      const proof = await r.spec.verify(submission); await r.resume(proof); r.view.state = 'accepted';
+      const proof = await r.spec.verify(submission);
+      if (!r.active()) throw new Fault(409, 'FLOW_STATE_CONFLICT', '操作已结束');
+      await r.resume(proof); r.view.state = 'accepted';
       return { challengeId, accepted: true, ownerType: r.view.ownerType, ownerId: r.view.ownerId, nextAction: 'poll_owner', message: '验证结果已处理，请检查操作状态' };
-    } catch (e) { r.view.state = 'failed'; r.onRenew(challengeId); throw e; }
+    } catch (e) { r.view.state = 'failed'; if (r.active()) r.onRenew(challengeId); throw e; }
     finally { r.busy = false; }
   }
-  renew(challengeId: string) {
+  async renew(challengeId: string) {
     const r = this.record(challengeId);
-    if (!r.active() || r.busy || r.view.state === 'accepted') throw new Fault(409, 'FLOW_STATE_CONFLICT', '此操作不再等待验证');
+    if (!r.active() || r.busy || !['pending', 'failed'].includes(r.view.state)) throw new Fault(409, 'FLOW_STATE_CONFLICT', '此操作不再等待验证');
     // A new local challenge must not silently send another SMS or extend an upstream session.
     if (Date.parse(r.view.expiresAt) <= Date.now()) throw new Fault(410, 'CHALLENGE_EXPIRED', '官方验证会话可能已过期，请重新开始原操作');
-    r.view.state = 'expired';
-    const next = this.create(r.view.ownerType, r.view.ownerId, r.view.purpose, r.spec, r.resume, r.active, r.onRenew, r.onExpire, Date.parse(r.view.expiresAt));
-    r.onRenew(next.id, true); return next;
+    r.busy = true;
+    try {
+      const spec = r.spec.renew ? await r.spec.renew() : r.spec;
+      if (!r.active() || Date.parse(r.view.expiresAt) <= Date.now()) throw new Fault(410, 'CHALLENGE_EXPIRED', '验证会话已过期');
+      r.view.state = 'expired';
+      const next = this.create(r.view.ownerType, r.view.ownerId, r.view.purpose, spec, r.resume, r.active, r.onRenew, r.onExpire, Date.parse(r.view.expiresAt));
+      r.onRenew(next.id, true); return next;
+    } finally { r.busy = false; }
   }
   expire() {
     for (const [key, r] of this.records) if (Date.parse(r.view.expiresAt) <= Date.now() && !r.busy) {
-      if (r.view.state === 'pending' && r.active()) r.onExpire();
+      if (['pending', 'failed'].includes(r.view.state) && r.active()) r.onExpire();
       this.records.delete(key);
     }
   }

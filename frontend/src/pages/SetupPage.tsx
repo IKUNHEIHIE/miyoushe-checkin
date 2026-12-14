@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShieldCheck, Lock, User, AlertTriangle } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
+import { Brand } from '../components/Brand';
 import { useApp } from '../context/AppContext';
 
 export const SetupPage: React.FC = () => {
   const navigate = useNavigate();
   const {
-    contractVersion,
     setInitializedState,
     pushToast
   } = useApp();
@@ -78,17 +78,12 @@ export const SetupPage: React.FC = () => {
   };
 
   return (
-    <div className="auth-page-layout">
-      <div className="auth-card">
+    <main className="auth-page-layout auth-landscape">
+      <section className="auth-card">
+        <Brand />
         <div className="auth-card-header">
-          <div className="eyebrow-row">
-            <span className="badge badge-cobalt">首次部署初始化 · 单管理员实例</span>
-            <span className="badge badge-slate">契约 v{contractVersion ?? '…'}</span>
-          </div>
-          <h1 className="auth-title">初始化自托管签到面板</h1>
-          <p className="auth-subtitle">
-            设置管理员用户名和密码。完成后即可用这个账号登录面板。
-          </p>
+          <h1 className="auth-title">创建管理员</h1>
+          <p className="auth-subtitle">首次使用，请设置面板的登录账号和密码。</p>
         </div>
 
         {errorInfo && (
@@ -116,7 +111,7 @@ export const SetupPage: React.FC = () => {
         <form onSubmit={(e) => void handleSubmit(e)} className="form-stack">
           <div className="form-group">
             <label htmlFor="setup-username-input" className="form-label">
-              面板管理员用户名 (3–64 位，允许字母/数字/<code>_.-</code>)
+              管理员用户名
             </label>
             <div className="input-icon-wrap">
               <User size={16} className="input-icon" />
@@ -128,7 +123,7 @@ export const SetupPage: React.FC = () => {
                 maxLength={64}
                 pattern="^[a-zA-Z0-9_.-]+$"
                 className="form-input"
-                placeholder="例如 admin"
+                placeholder="3–64 位字母、数字或 _ . -"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -138,7 +133,7 @@ export const SetupPage: React.FC = () => {
 
           <div className="form-group">
             <label htmlFor="setup-password-input" className="form-label">
-              面板管理员密码 (12–128 位)
+              管理员密码 (12–128 位)
             </label>
             <div className="input-icon-wrap">
               <Lock size={16} className="input-icon" />
@@ -149,7 +144,7 @@ export const SetupPage: React.FC = () => {
                 minLength={12}
                 maxLength={128}
                 className="form-input"
-                placeholder="请输入至少 12 位的高强度管理员密码"
+                placeholder="至少 12 位"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
@@ -184,10 +179,10 @@ export const SetupPage: React.FC = () => {
             disabled={submitting || username.trim().length < 3 || password.length < 12}
           >
             <ShieldCheck size={16} />
-            {submitting ? '正在提交初始化...' : '完成实例初始化并前往登录'}
+            {submitting ? '正在提交初始化...' : '创建管理员，前往登录'}
           </button>
         </form>
-      </div>
-    </div>
+      </section>
+    </main>
   );
 };

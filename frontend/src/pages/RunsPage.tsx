@@ -22,7 +22,7 @@ import {
   STEP_STATE_LABELS,
   TASK_KIND_LABELS
 } from '../types/openapi';
-import { formatShanghaiDateTime, generateIdempotencyKey } from '../utils/format';
+import { formatShanghaiDateTime, generateIdempotencyKey, shanghaiDay } from '../utils/format';
 
 const TERMINAL_RUN_STATES: RunState[] = [
   'succeeded',
@@ -254,7 +254,7 @@ export const RunsPage: React.FC = () => {
     : undefined;
 
   const canRetry =
-    selectedRun &&
+    selectedRun && selectedRun.businessDate === shanghaiDay() &&
     ['failed', 'partially_succeeded', 'outcome_unknown'].includes(selectedRun.state);
 
   const canCancel =
@@ -265,14 +265,8 @@ export const RunsPage: React.FC = () => {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <div className="eyebrow-row">
-            <span className="badge badge-cobalt">执行审计与步骤追踪</span>
-            <span className="badge badge-slate">运行中 2s/5s 自适应轮询 · 离开页面不取消后台任务</span>
-          </div>
           <h1 className="page-title">签到记录</h1>
-          <p className="page-subtitle">
-            核对每一次手动或定时签到的步骤结果、确认到账收益与脱敏事件日志。
-          </p>
+          <p className="page-subtitle">查看每次签到的奖励和需要处理的任务。</p>
         </div>
 
         <button
@@ -311,7 +305,7 @@ export const RunsPage: React.FC = () => {
             <option value="">全部任务状态</option>
             {(Object.keys(RUN_STATE_LABELS) as RunState[]).map((st) => (
               <option key={st} value={st}>
-                {RUN_STATE_LABELS[st]} ({st})
+                {RUN_STATE_LABELS[st]}
               </option>
             ))}
           </select>
@@ -373,7 +367,7 @@ export const RunsPage: React.FC = () => {
         {/* Left List Column */}
         <aside className="runs-list-panel">
           <div className="panel-header">
-            <h2 className="panel-title">执行记录列表 ({runs.length})</h2>
+            <h2 className="panel-title">最近记录 ({runs.length})</h2>
           </div>
 
           {runs.length === 0 ? (
@@ -399,10 +393,9 @@ export const RunsPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="run-item-meta mono">
-                      <span>日期: {r.businessDate}</span>
+                      <span>{formatShanghaiDateTime(r.createdAt)}</span>
                       <span>·</span>
                       <span>
-                        来源:{' '}
                         {r.source === 'manual'
                           ? '手动触发'
                           : r.source === 'scheduled'
@@ -411,9 +404,9 @@ export const RunsPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="run-item-bottom">
-                      <span className="text-xs text-muted mono">ID: {r.id.slice(0, 8)}...</span>
+                      <span className="text-xs text-muted">{r.taskKinds.map(kind => kind === 'game_sign' ? '游戏福利' : '社区签到').join('、')}</span>
                       <span className="text-xs font-semibold text-jade mono">
-                        已确认收益: +{r.confirmedRewardPoints} 米游币
+                        +{r.confirmedRewardPoints} 米游币
                       </span>
                     </div>
                   </button>
@@ -427,7 +420,7 @@ export const RunsPage: React.FC = () => {
         <section className="runs-detail-panel">
           {!selectedRun ? (
             <div className="empty-hero-card">
-              <h3>请从左侧选择一条执行记录查看步骤与日志详情</h3>
+              <h3>选择记录查看签到详情</h3>
             </div>
           ) : (
             <div className="panel-card">
@@ -438,11 +431,11 @@ export const RunsPage: React.FC = () => {
                       {RUN_STATE_LABELS[selectedRun.state]}
                     </span>
                     <span className="badge badge-slate mono">
-                      业务日期：{selectedRun.businessDate}
+                      {selectedRun.businessDate}
                     </span>
                     {!TERMINAL_RUN_STATES.includes(selectedRun.state) && (
                       <span className="badge badge-cobalt">
-                        <RefreshCw size={12} className="spin" /> 正在自动轮询更新
+                        <RefreshCw size={12} className="spin" /> 自动更新中
                       </span>
                     )}
                   </div>
@@ -454,12 +447,8 @@ export const RunsPage: React.FC = () => {
                     ) : (
                       `账号 ID: ${selectedRun.accountId}`
                     )}{' '}
-                    · 任务执行详情
+
                   </h2>
-                  <p className="panel-desc mono">
-                    Run ID: {selectedRun.id}
-                    {selectedRun.parentRunId && ` · 重试自父任务: ${selectedRun.parentRunId}`}
-                  </p>
                 </div>
 
                 <div className="button-row">
@@ -479,7 +468,7 @@ export const RunsPage: React.FC = () => {
                       onClick={() =>
                         enqueueChallenge({
                           challengeId: selectedRun.challengeId!,
-                          contextLabel: `${selectedAccount?.nickname ?? '任务'} · 社区签到`,
+                          contextLabel: selectedAccount?.nickname ?? '签到任务',
                           onAccepted: () => void loadRunDetailAndEvents(selectedRun.id, false)
                         })
                       }
@@ -496,7 +485,7 @@ export const RunsPage: React.FC = () => {
                       onClick={() => void handleRetryRun()}
                     >
                       <RotateCcw size={14} />
-                      {actionBusy === 'retry' ? '正在提交重试...' : '安全重试失败步骤'}
+                      {actionBusy === 'retry' ? '提交中…' : '重试失败任务'}
                     </button>
                   )}
 
@@ -518,21 +507,21 @@ export const RunsPage: React.FC = () => {
                 <div className="alert-banner alert-warning mb-4" role="alert">
                   <AlertTriangle size={18} />
                   <div>
-                    <strong>结果待核对，不自动重复执行 (outcome_unknown)</strong>
+                    <strong>签到结果待核对</strong>
                     <p>
-                      上游写请求超时且状态暂时无法核对。系统绝不将其伪造为签到成功，也不会盲目自动重复发送签到请求。你可点击「安全重试失败步骤」由后端先对账再决定是否补执行。
+                      请求超时，暂时无法确认结果。重试时会先核对官方签到状态。
                     </p>
                   </div>
                 </div>
               )}
 
-              {selectedRun.state === 'partially_succeeded' && (
+              {selectedRun.state === 'partially_succeeded' && !selectedRun.error && (
                 <div className="alert-banner alert-warning mb-4" role="alert">
                   <AlertTriangle size={18} />
                   <div>
-                    <strong>部分完成，查看失败步骤 (partially_succeeded)</strong>
+                    <strong>部分任务已完成</strong>
                     <p>
-                      本次任务中部分步骤已确认成功到账，部分步骤执行失败。点击「安全重试失败步骤」时，后端将自动跳过已确认完成的步骤。
+                      请查看下方的签到明细。
                     </p>
                   </div>
                 </div>
@@ -542,7 +531,7 @@ export const RunsPage: React.FC = () => {
                 <div className="alert-banner alert-info mb-4" role="status">
                   <Ban size={18} />
                   <div>
-                    <strong>已停止后续步骤，已执行操作不会回滚 (canceled)</strong>
+                    <strong>已停止签到</strong>
                     <p>
                       取消请求于 {formatShanghaiDateTime(selectedRun.cancelRequestedAt)} 生效；在此之前已完成的上游写入不会回滚。
                     </p>
@@ -555,9 +544,8 @@ export const RunsPage: React.FC = () => {
                   <ShieldAlert size={18} />
                   <div className="flex-1">
                     <strong>
-                      任务异常摘要 ({selectedRun.error.code})
+                      {selectedRun.error.message}
                     </strong>
-                    <p>{selectedRun.error.message}</p>
                   </div>
                   {selectedRun.error.code === 'ACCOUNT_REAUTH_REQUIRED' && selectedAccount && (
                     <button
@@ -574,7 +562,7 @@ export const RunsPage: React.FC = () => {
               {/* Run Summary Telemetry */}
               <div className="telemetry-grid mb-5">
                 <div className="telemetry-item">
-                  <span className="telemetry-label">本次已确认到账收益</span>
+                  <span className="telemetry-label">本次米游币</span>
                   <span className="telemetry-value mono text-jade">
                     <Coins size={14} style={{ display: 'inline', marginRight: 4 }} />+
                     {selectedRun.confirmedRewardPoints} 米游币
@@ -603,7 +591,7 @@ export const RunsPage: React.FC = () => {
               {/* Steps Breakdown Table */}
               <h3 className="section-subheading">步骤执行明细 ({selectedRun.steps.length})</h3>
               <div className="table-wrap mb-6">
-                <table className="data-table">
+                <table className="data-table stack-table step-table">
                   <thead>
                     <tr>
                       <th>目标游戏 / 角色</th>
@@ -650,17 +638,14 @@ export const RunsPage: React.FC = () => {
               </div>
 
               {/* Sanitized Event Logs */}
-              <div className="log-console-box">
-                <div className="log-console-header">
-                  <div className="row-title-group">
-                    <Terminal size={16} />
-                    <strong>脱敏执行事件日志 ({events.length} 条，按 event.id 去重)</strong>
-                  </div>
-                  <span className="text-xs text-muted">
-                    纯文本展示 · 不含 Cookie、令牌、手机号或真实验证码
-                  </span>
-                </div>
+              <details className="log-console-box">
+                <summary className="log-console-header">
+                  <span className="row-title-group"><Terminal size={16} />运行日志（{events.length}）</span>
+                  <span>展开 / 收起</span>
+                </summary>
                 <div className="log-console-body mono">
+                  <div className="log-msg">任务 ID {selectedRun.id}</div>
+                  {selectedRun.parentRunId && <div className="log-msg">原任务 {selectedRun.parentRunId}</div>}
                   {events.length === 0 ? (
                     <div className="log-empty">暂无事件日志记录</div>
                   ) : (
@@ -673,7 +658,7 @@ export const RunsPage: React.FC = () => {
                     ))
                   )}
                 </div>
-              </div>
+              </details>
             </div>
           )}
         </section>

@@ -2,6 +2,12 @@
 
 export function getNowMs(): number { return Date.now(); }
 
+export function shanghaiDay(ms = getNowMs()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).format(ms);
+}
+
 export function getNowIso(): string {
   return new Date(getNowMs()).toISOString();
 }

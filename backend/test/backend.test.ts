@@ -403,6 +403,105 @@ class FakeGames implements GameUpstream {
 }
 async function gameHarness(t: test.TestContext) { const games = new FakeGames(), h = await harness(t, new FakeUpstream(), config(), games), a = await h.bind(); const patched = await h.api('PATCH', `/accounts/${a.id}`, { version: a.version, taskKinds: ['community_sign', 'game_sign'] }); assert.equal(patched.statusCode, 200, patched.body); return { ...h, gamesFake: games, a }; }
 
+test('scheduled games finish before community verification and remain complete after expiry and manual recovery', async t => {
+  const h = await gameHarness(t);
+  let now = Date.parse('2026-12-15T06:20:00+08:00');
+  t.mock.method(Date, 'now', () => now);
+  h.fake.signCaptcha = true;
+  h.store.put('schedule', h.a.id, { ...h.accounts.schedule(h.a.id), enabled: true, nextRunAt: iso(now - 1200000) });
+  await h.worker.tick();
+  const scheduled = h.store.all<Api['Run']>('run')[0]!;
+  assert.equal(scheduled.state, 'awaiting_verification');
+  assert.equal(h.challenges.get(scheduled.challengeId!).purpose, 'community_sign');
+  assert.deepEqual(scheduled.steps.filter(s => s.taskKind === 'game_sign').map(s => s.state), Array(3).fill('succeeded'));
+  assert.equal(h.gamesFake.calls.length, 3);
+  now += 301000;
+  assert.equal((await h.api('GET', '/challenges/' + scheduled.challengeId)).statusCode, 410);
+  assert.equal(h.worker.run(scheduled.id).state, 'partially_succeeded');
+  assert.equal(h.worker.run(scheduled.id).error?.code, 'CHALLENGE_EXPIRED');
+  const path = '/accounts/' + h.a.id + '/runs';
+  const request = { communityIds: [2], taskKinds: ['community_sign'], gameRoleIds: [] };
+  const first = (await h.api('POST', path, request)).json().data;
+  await h.worker.tick();
+  const waiting = h.worker.run(first.id);
+  const submit = { version: 'gt4', result: { lot_number: 'synthetic-lot', captcha_output: 'synthetic-output', pass_token: 'bad', gen_time: '1' } };
+  assert.equal((await h.api('POST', '/challenges/' + waiting.challengeId + '/submit', submit)).statusCode, 422);
+  now += 301000;
+  await h.worker.tick();
+  assert.equal(h.accounts.get(h.a.id).activeRunId, null);
+  const retry = (await h.api('POST', path, request)).json().data;
+  assert.equal(retry.parentRunId, first.id);
+  assert.equal((await h.api('POST', path, request)).json().data.id, retry.id);
+  await h.worker.tick();
+  const next = h.worker.run(retry.id);
+  assert.notEqual(next.challengeId, waiting.challengeId);
+  submit.result.pass_token = 'synthetic-proof';
+  const result = await h.api('POST', '/challenges/' + next.challengeId + '/submit', submit);
+  assert.equal(result.statusCode, 200, result.body);
+  assert.equal(h.worker.run(next.id).confirmedRewardPoints, 30);
+  assert.equal(h.gamesFake.calls.length, 3);
+});
+
+test('a separate game run can proceed while a community challenge is pending', async t => {
+  const h = await gameHarness(t);
+  h.fake.signCaptcha = true;
+  const community = h.worker.create(h.a.id, { taskKinds: ['community_sign'], communityIds: [2] });
+  await h.worker.tick();
+  const waiting = h.worker.run(community.id);
+  const games = h.worker.create(h.a.id, { taskKinds: ['game_sign'], communityIds: [] });
+  await h.worker.tick();
+  assert.equal(h.worker.run(games.id).state, 'succeeded');
+  assert.equal(h.worker.run(community.id).challengeId, waiting.challengeId);
+  assert.equal(h.fake.signCalls.length, 1);
+  assert.equal(h.gamesFake.calls.length, 3);
+});
+
+test('community query outages cannot stop scheduled game rewards', async t => {
+  const h = await gameHarness(t);
+  h.fake.verifyFails = true;
+  const run = h.worker.create(h.a.id, { taskKinds: ['community_sign', 'game_sign'], communityIds: [2] }, 'scheduled');
+  await h.worker.tick();
+  assert.equal(h.worker.run(run.id).state, 'partially_succeeded');
+  assert.equal(h.gamesFake.calls.length, 3);
+  assert.equal(h.fake.signCalls.length, 0);
+});
+
+test('community GT3 renewal fetches a fresh challenge and proof resumes only community signing', async t => {
+  const h = await gameHarness(t);
+  let issued = 0;
+  const adapter = new MihoyoUpstream(1000, async (url, options) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith('/createVerification')) return Response.json({ retcode: 0, data: { gt: 'synthetic-gt', challenge: 'challenge-' + ++issued } });
+    if (path.endsWith('/verifyVerification')) {
+      assert.equal(JSON.parse(String(options?.body)).geetest_challenge, 'challenge-2');
+      return Response.json({ retcode: 0, data: { challenge: 'synthetic-proof' } });
+    }
+    assert.ok(path.endsWith('/signIn'));
+    if (new Headers(options?.headers).get('x-rpc-challenge') !== 'synthetic-proof') return Response.json({ retcode: 1034 });
+    h.fake.signedAccounts.add(h.a.uid);
+    h.fake.balances.set(h.a.uid, 1030);
+    return Response.json({ retcode: 0, data: { points: 30 } });
+  });
+  h.fake.sign = adapter.sign.bind(adapter);
+  const run = h.worker.create(h.a.id, { communityIds: [2], taskKinds: ['community_sign', 'game_sign'] });
+  await h.worker.tick();
+  const reads = h.gamesFake.reads.length;
+  const old = h.worker.run(run.id).challengeId!;
+  const renewed = await h.api('POST', '/challenges/' + old + '/renew');
+  assert.equal(renewed.statusCode, 200, renewed.body);
+  const challenge = renewed.json().data;
+  assert.equal(challenge.config.challenge, 'challenge-2');
+  assert.equal((await h.api('POST', '/challenges/' + old + '/renew')).statusCode, 409);
+  const result = await h.api('POST', '/challenges/' + challenge.id + '/submit', {
+    version: 'gt3', result: { geetest_challenge: 'challenge-2', geetest_validate: 'synthetic-proof', geetest_seccode: 'synthetic-proof|jordan' }
+  });
+  assert.equal(result.statusCode, 200, result.body);
+  assert.equal(h.worker.run(run.id).state, 'succeeded');
+  assert.equal(h.worker.run(run.id).confirmedRewardPoints, 30);
+  assert.equal(h.gamesFake.reads.length, reads);
+  assert.equal(h.gamesFake.calls.length, 3);
+});
+
 test('game roles cache GET is pure; same-game roles sign independently despite completed MiYouBi; rewards stay separate', async t => {
   const h = await gameHarness(t); h.fake.signedAccounts.add(h.a.uid);
   assert.deepEqual((await h.api('GET', `/accounts/${h.a.id}/game-roles`)).json().data.roles, []); assert.equal(h.gamesFake.reads.length, 0);
