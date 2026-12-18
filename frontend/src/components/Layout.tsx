@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
+  Ticket,
   Activity,
   Settings,
   LogOut,
@@ -61,6 +62,7 @@ export const Layout: React.FC = () => {
           <nav className="site-nav" aria-label="主导航">
             <NavLink to="/" end><LayoutDashboard />签到首页</NavLink>
             <NavLink to="/accounts"><Users />账号管理</NavLink>
+            <NavLink to="/taptap"><Ticket />TapTap</NavLink>
             <NavLink to="/runs"><Activity />签到记录</NavLink>
             <NavLink to="/settings"><Settings />系统设置</NavLink>
           </nav>

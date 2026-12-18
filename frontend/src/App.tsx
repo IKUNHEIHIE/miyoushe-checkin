@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { RefreshCw, ShieldAlert } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Layout } from './components/Layout';
@@ -12,8 +12,10 @@ import { AccountsPage } from './pages/AccountsPage';
 import { AccountDetailPage } from './pages/AccountDetailPage';
 import { RunsPage } from './pages/RunsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { TapPage } from './pages/TapPage';
 
 const AppRoutes: React.FC = () => {
+  const location = useLocation();
   const {
     initialized,
     session,
@@ -79,7 +81,7 @@ const AppRoutes: React.FC = () => {
     return (
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
+        <Route path="*" element={<Navigate to="/login" replace state={{ from: location.pathname }} />} />
       </Routes>
     );
   }
@@ -87,11 +89,13 @@ const AppRoutes: React.FC = () => {
   return (
     <>
       <Routes>
+        <Route path="/login" element={<Navigate to={location.state?.from === '/taptap' ? '/taptap' : '/'} replace />} />
         <Route element={<Layout />}>
           <Route path="/" element={<DashboardPage />} />
           <Route path="/accounts" element={<AccountsPage />} />
           <Route path="/accounts/:accountId" element={<AccountDetailPage />} />
           <Route path="/runs" element={<RunsPage />} />
+          <Route path="/taptap" element={<TapPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

@@ -4,6 +4,154 @@
  */
 
 export interface paths {
+    "/taptap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看原神签到与兑换码
+         * @description 查看原神签到与兑换码
+         */
+        get: operations["getTapPanel"];
+        put?: never;
+        post?: never;
+        /**
+         * 退出 TapTap 并保留兑换码
+         * @description 退出 TapTap 并保留兑换码
+         */
+        delete: operations["disconnectTap"];
+        options?: never;
+        head?: never;
+        /**
+         * 切换每日签到
+         * @description 切换每日签到
+         */
+        patch: operations["scheduleTap"];
+        trace?: never;
+    };
+    "/taptap/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 创建官方扫码登录
+         * @description 创建官方扫码登录
+         */
+        post: operations["createTapLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taptap/login/{flowId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认扫码登录
+         * @description 确认扫码登录
+         */
+        post: operations["pollTapLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taptap/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 签到并领取礼包
+         * @description 签到并领取礼包
+         */
+        post: operations["runTap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taptap/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 只同步活动和已有礼包
+         * @description 只同步活动和已有礼包
+         */
+        post: operations["syncTap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taptap/codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 手动收录签到码
+         * @description 手动收录签到码
+         */
+        post: operations["saveTapCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/taptap/codes/{codeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 标记兑换码状态
+         * @description 标记兑换码状态
+         */
+        patch: operations["markTapCode"];
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -746,6 +894,64 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        TapCode: {
+            /** @enum {string} */
+            source: "daily" | "version" | "manual";
+            /** Format: uuid */
+            id: string;
+            title: string;
+            code: string;
+            activity: string;
+            /** Format: date-time */
+            receivedAt: string;
+            /** Format: date-time */
+            expiresAt: string | null;
+            used: boolean;
+        };
+        TapPanel: {
+            connected: boolean;
+            enabled: boolean;
+            paused: boolean;
+            busy: boolean;
+            activity: string | null;
+            url: string | null;
+            duration: string | null;
+            days: number;
+            total: number;
+            signed: boolean;
+            /** Format: date-time */
+            checkedAt: string | null;
+            message: string;
+            codes: components["schemas"]["TapCode"][];
+        };
+        TapLogin: {
+            /** Format: uuid */
+            id: string;
+            image: string | null;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @enum {string} */
+            state: "waiting" | "connected" | "expired";
+        };
+        TapSchedule: {
+            enabled: boolean;
+        };
+        TapCodeInput: {
+            code: string;
+        };
+        TapUsed: {
+            used: boolean;
+        };
+        TapPanelResponse: {
+            data: components["schemas"]["TapPanel"];
+            /** Format: uuid */
+            requestId: string;
+        };
+        TapLoginResponse: {
+            data: components["schemas"]["TapLogin"];
+            /** Format: uuid */
+            requestId: string;
+        };
         ErrorDetails: {
             fieldErrors?: {
                 field: string;
@@ -1442,6 +1648,325 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getTapPanel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TapPanelResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    disconnectTap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TapPanelResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    scheduleTap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TapSchedule"];
+            };
+        };
+        responses: {
+            /** @description 成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TapPanelResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createTapLogin: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TapLoginResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pollTapLogin: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+            };
+            path: {
+                flowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TapLoginResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    runTap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TapPanelResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    syncTap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TapPanelResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    saveTapCode: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TapCodeInput"];
+            };
+        };
+        responses: {
+            /** @description 成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TapPanelResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    markTapCode: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+            };
+            path: {
+                codeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TapUsed"];
+            };
+        };
+        responses: {
+            /** @description 成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TapPanelResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;

@@ -34,7 +34,6 @@ export const LoginPage: React.FC = () => {
         password
       });
       setSessionData(res.data);
-      navigate('/', { replace: true });
     } catch (err) {
       if (err instanceof ApiClientError) {
         if (err.code === 'SETUP_REQUIRED') {

@@ -16,6 +16,8 @@ import { Storage } from './storage.js';
 import { MihoyoUpstream } from './upstream.js';
 import type { Upstream } from './upstream.js';
 import { Worker } from './worker.js';
+import { TapTap } from './taptap.js';
+import { TapWeb, type TapBrowser } from './taptap-web.js';
 import { QrLogins, WebQrUpstream } from './qr-login.js';
 import { Games, MihoyoGames } from './games.js';
 import type { GameUpstream } from './games.js';
@@ -39,9 +41,10 @@ type AdminRow = { id: string; username: string; password_hash: string };
 type StoredResponse = { status: number; payload: unknown };
 type AuthContext = { admin: AdminRow; token: string; expiresAt: string };
 
-export async function buildApp(config: Config, options: { upstream?: Upstream; gamesUpstream?: Partial<GameUpstream>; qrUpstream?: Pick<WebQrUpstream, 'create' | 'poll'>; mailSender?: MailSender; startWorker?: boolean } = {}) {
+export async function buildApp(config: Config, options: { upstream?: Upstream; gamesUpstream?: Partial<GameUpstream>; qrUpstream?: Pick<WebQrUpstream, 'create' | 'poll'>; tapBrowser?: TapBrowser; mailSender?: MailSender; startWorker?: boolean } = {}) {
   const store = new Storage(config), accounts = new Accounts(store), challenges = new Challenges();
   const upstream = options.upstream ?? new MihoyoUpstream(config.timeoutMs);
+  const tap = new TapTap(accounts, options.tapBrowser ?? new TapWeb());
   const games = new Games(accounts, options.gamesUpstream ?? (options.upstream ? {} : new MihoyoGames(config.timeoutMs)));
   const qrGames = new MihoyoGames(config.timeoutMs);
   const verifyWebSession = options.gamesUpstream?.gameRoles ?? qrGames.gameRoles.bind(qrGames);
@@ -91,6 +94,15 @@ export async function buildApp(config: Config, options: { upstream?: Upstream; g
   }
   type Context = { request: FastifyRequest; params: Record<string, string>; query: any; body: any };
   const methods: Record<string, (c: Context) => unknown | Promise<unknown>> = {
+    getTapPanel: () => tap.panel(),
+    createTapLogin: ({ request }) => tap.create(contexts.get(request)!.token),
+    pollTapLogin: ({ request, params }) => tap.poll(contexts.get(request)!.token, params.flowId!),
+    disconnectTap: () => tap.disconnect(),
+    scheduleTap: ({ body }) => tap.schedule(body.enabled),
+    runTap: () => tap.run(true),
+    syncTap: () => tap.run(false),
+    saveTapCode: ({ body }) => tap.add(body.code),
+    markTapCode: ({ body, params }) => tap.mark(params.codeId!, body.used),
     getHealth: () => ({ status: 'ok', version, database: 'ok', serverTime: iso() }),
     getSetupStatus: () => ({ initialized: !!store.db.prepare('SELECT id FROM administrators LIMIT 1').get(), contractVersion }),
     initializeAdmin: async ({ request, body }) => {
@@ -182,7 +194,7 @@ export async function buildApp(config: Config, options: { upstream?: Upstream; g
       }
     });
   }
-  app.addHook('onClose', async () => { await worker.stop(); store.close(); });
-  await app.ready(); if (options.startWorker !== false) worker.start();
-  return { app, store, accounts, logins, challenges, worker, notifications, games };
+  app.addHook('onClose', async () => { await Promise.all([worker.stop(), tap.stop()]); store.close(); });
+  await app.ready(); if (options.startWorker !== false) { worker.start(); tap.start(); }
+  return { app, store, accounts, logins, challenges, worker, notifications, games, tap };
 }

@@ -1,0 +1,56 @@
+.tap-page .page-header { flex-wrap: wrap; }
+.tap-page .section-heading > button { margin-left: auto; }
+.tap-page p, .tap-ticket-body h3 { margin: 0; }
+.tap-row, .tap-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tap-banner {
+  background: linear-gradient(95deg, #edfbf6 20%, #edfbf6dd 45%, transparent 75%), url('../styles/lake.webp') center 55% / cover;
+  padding: 32px 36px; justify-content: space-between; min-height: 245px;
+}
+.tap-info { max-width: 64%; color: #264f4c; }
+.tap-brand { font-size: 12px; font-weight: 750; letter-spacing: .09em; color: var(--accent-cobalt); }
+.tap-info h2 { margin: 10px 0; font-size: 24px; line-height: 1.4; }
+.tap-info > button, .tap-info .button-row { margin-top: 18px; }
+.tap-description { gap: 6px 16px; font-size: 13px; font-weight: 550; }
+.tap-description .tap-row { gap: 5px; }
+.tap-page .tap-message { margin-top: 14px; font-size: 13px; }
+.tap-progress { display: flex; gap: 5px; max-width: 360px; margin-top: 12px; }
+.tap-progress i { flex: 1; height: 6px; border-radius: 4px; background: #ccdfdc; }
+.tap-progress i.done { background: #0a9880; }
+.tap-qr { background: white; border-radius: 16px; position: relative; padding: 22px; text-align: center; color: var(--ink-secondary); font-size: 13px; }
+.tap-qr img { display: block; width: 210px; height: auto; margin: 0 auto 8px; }
+.tap-qr button { position: absolute; right: 2px; top: 2px; }
+.tap-controls { margin: 12px 2px 0; gap: 8px 20px; }
+.tap-controls .btn, .tap-row > .badge, .tap-ticket-foot button { margin-left: auto; }
+.tap-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(325px,100%),1fr)); }
+.tap-page .tap-ticket { padding: 0; overflow: hidden; }
+.tap-ticket-body { padding: 20px; }
+.tap-ticket-body svg, .tap-ticket-foot button { color: var(--accent-cobalt); }
+.tap-ticket-body h3 { font-size: 16px; }
+.tap-key { background: var(--bg-subtle); padding: 8px 10px 8px 14px; border-radius: 10px; margin: 14px 0; flex-wrap: nowrap; }
+.tap-key code { user-select: all; font: 650 17px/1.4 var(--font-mono); letter-spacing: .05em; flex: 1; overflow-wrap: anywhere; }
+.tap-key button { flex: none; }
+.tap-ticket-foot { padding: 8px 16px 8px 20px; color: var(--ink-muted); border-top: 1px dashed var(--border-strong); font-size: 12px; }
+.muted-ticket .tap-key code, .muted-ticket h3 { color: var(--ink-muted); }
+.tap-empty { text-align: center; color: var(--ink-muted); padding-block: 40px; }
+.tap-empty svg { color: var(--accent-cobalt); }
+.tap-empty h3 { margin: 8px 0 5px; font-size: 16px; color: var(--ink-primary); }
+.tap-page form input { flex: 1; min-width: 140px; }
+@media (max-width: 960px) {
+  .site-bar { gap: 16px; }
+  .site-nav { gap: 13px; }
+  .admin-badge strong { max-width: 54px; }
+}
+@media (max-width: 800px) {
+  .site-nav { gap: 0; }
+  .tap-banner { padding: 120px 20px 22px; background: linear-gradient(to bottom, transparent 64px, #edfbf6eb 140px, #edfbf6 185px), url('../styles/lake.webp') right top / auto 195px no-repeat #edfbf6; }
+  .tap-banner:has(.tap-qr) { background: #edfbf6; padding-top: 20px; }
+  .tap-info { max-width: 100%; }
+  .tap-info h2 { font-size: 20px; }
+  .tap-qr { margin: 8px auto 0; max-width: 100%; }
+  .tap-qr img { max-width: 100%; }
+  .tap-row.tap-controls { gap: 5px 10px; }
+  .tap-controls > .text-muted { order: 3; width: 100%; }
+  .tap-page .page-header { gap: 8px; }
+  .tap-page .page-header .btn { padding: 6px 10px; }
+  .tap-ticket-body { padding: 16px; }
+}

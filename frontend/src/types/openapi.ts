@@ -635,3 +635,17 @@ export const COMMUNITY_NAME_FALLBACK: Record<number, string> = {
   2: '原神',
   6: '崩坏：星穹铁道'
 };
+
+export interface TapCode {
+  source: 'daily' | 'version' | 'manual';
+  id: string; title: string; code: string; activity: string; receivedAt: string; expiresAt: string | null; used: boolean;
+}
+export interface TapPanel {
+  connected: boolean; enabled: boolean; paused: boolean; busy: boolean;
+  activity: string | null; url: string | null; duration: string | null;
+  days: number; total: number; signed: boolean; checkedAt: string | null; message: string;
+  codes: TapCode[];
+}
+export interface TapLogin {
+  id: string; image: string | null; expiresAt: string; state: 'waiting' | 'connected' | 'expired';
+}

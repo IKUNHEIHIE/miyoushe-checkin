@@ -1,4 +1,6 @@
 import type {
+  TapPanel,
+  TapLogin,
   Account,
   AccountPage,
   AccountPatch,
@@ -214,6 +216,14 @@ async function request<T>(opts: RequestOptions): Promise<SuccessEnvelope<T>> {
 }
 
 export const apiClient = {
+  getTapPanel: () => request<TapPanel>({ operationId: 'getTapPanel', method: 'GET', path: '/taptap' }),
+  createTapLogin: () => request<TapLogin>({ operationId: 'createTapLogin', method: 'POST', path: '/taptap/login', requiresCsrf: true }),
+  pollTapLogin: (id: string) => request<TapLogin>({ operationId: 'pollTapLogin', method: 'POST', path: '/taptap/login/' + id, requiresCsrf: true }),
+  runTap: (sync: boolean) => request<TapPanel>({ operationId: sync ? 'syncTap' : 'runTap', method: 'POST', path: sync ? '/taptap/sync' : '/taptap/run', requiresCsrf: true }),
+  disconnectTap: () => request<TapPanel>({ operationId: 'disconnectTap', method: 'DELETE', path: '/taptap', requiresCsrf: true }),
+  scheduleTap: (enabled: boolean) => request<TapPanel>({ operationId: 'scheduleTap', method: 'PATCH', path: '/taptap', body: { enabled }, requiresCsrf: true }),
+  saveTapCode: (code: string) => request<TapPanel>({ operationId: 'saveTapCode', method: 'POST', path: '/taptap/codes', body: { code }, requiresCsrf: true }),
+  markTapCode: (id: string, used: boolean) => request<TapPanel>({ operationId: 'markTapCode', method: 'PATCH', path: '/taptap/codes/' + id, body: { used }, requiresCsrf: true }),
   // System & Auth
   getHealth: () =>
     request<Health>({

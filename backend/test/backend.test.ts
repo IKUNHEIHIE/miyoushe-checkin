@@ -14,6 +14,7 @@ import addFormats from 'ajv-formats';
 import { DatabaseSync } from 'node:sqlite';
 import { MihoyoGames, roleId } from '../src/games.js';
 import { WebQrUpstream } from '../src/qr-login.js';
+import { discover, readGift, readEvent, readProgress, readVersionGifts, type TapBrowser } from '../src/taptap-web.js';
 import type { BoundRole, GameInfo, GameUpstream } from '../src/games.js';
 
 const spec = JSON.parse(readFileSync(new URL('../../docs/openapi.json', import.meta.url), 'utf8'));
@@ -46,9 +47,9 @@ class FakeUpstream implements Upstream {
 }
 const origin = 'http://localhost:5173';
 const config = (path = ':memory:', key = randomBytes(32)): Config => ({ databasePath: path, key, origins: [origin], secureCookie: false, timeoutMs: 1000, host: '127.0.0.1', port: 3000 });
-async function harness(t: test.TestContext, fake = new FakeUpstream(), cfg = config(), gamesUpstream?: GameUpstream, qrUpstream?: Pick<WebQrUpstream, 'create' | 'poll'>) {
+async function harness(t: test.TestContext, fake = new FakeUpstream(), cfg = config(), gamesUpstream?: GameUpstream, qrUpstream?: Pick<WebQrUpstream, 'create' | 'poll'>, tapBrowser?: TapBrowser) {
   const sentMail: unknown[] = [];
-  const ctx = await buildApp(cfg, { upstream: fake, gamesUpstream, qrUpstream, startWorker: false, mailSender: async (...args) => { sentMail.push(args); } }); t.after(() => ctx.app.close());
+  const ctx = await buildApp(cfg, { upstream: fake, gamesUpstream, qrUpstream, tapBrowser, startWorker: false, mailSender: async (...args) => { sentMail.push(args); } }); t.after(() => ctx.app.close());
   const setup = await ctx.app.inject({ method: 'POST', url: '/api/v1/setup', headers: { origin }, payload: { username: 'admin', password: 'synthetic-admin-password' } }); assert.equal(setup.statusCode, 201, setup.body);
   assert.equal(setup.headers['set-cookie'], undefined);
   const login = await ctx.app.inject({ method: 'POST', url: '/api/v1/auth/login', headers: { origin }, payload: { username: 'admin', password: 'synthetic-admin-password' } }); assert.equal(login.statusCode, 200, login.body);
@@ -558,6 +559,100 @@ test('cancel during role discovery prevents writes; cross-midnight game writes s
   const second = await h.api('POST', `/accounts/${h.a.id}/runs`, { communityIds: [], taskKinds: ['game_sign'], gameRoleIds: [roleId(h.gamesFake.roles[0]!)] });
   await h.worker.tick(); const r = h.worker.run(second.json().data.id);
   assert.equal(r.state, 'outcome_unknown'); assert.deepEqual(r.steps[0]!.rewards, []); assert.equal(h.games.snapshot(h.a.id).stale, true); assert.equal(h.gamesFake.calls.length, 1);
+});
+
+test('TapTap only uses Genshin activities and physical or directly delivered prizes never become codes', () => {
+  assert.equal(discover('"check_in","签到","原神8.1版本签到活动","tap","/events/game-sign/next-id"'), 'next-id');
+  assert.throws(() => discover('"check_in","签到","其他游戏签到","tap","/events/game-sign/wrong"'));
+  const detail = { daily_check_in: { app_id: 168332, page_title: '原神活动', status: 1, enable: true }, history_sign_rewards: [{ award_id: 20 }] };
+  const event = readEvent('next-id',detail);
+  assert.throws(() => readEvent('wrong',{ ...detail, daily_check_in: { app_id: 4 } }));
+  assert.deepEqual(readProgress(event, {daily_check_in: {check_in_button: {disabled:true,today_is_checked:true},
+    check_in_log: {total_check_in_days:1},award_list:[20,25].map(award_id=>({award_id,status:1,disabled:false}))}}).claimable,[20]);
+  const prize = { type: 2, title: '摩拉', expired_time: 1800979200 };
+  assert.equal(readGift({ prize, code: 'ABCDEF12' }, true)?.expiresAt, iso(1800979200000));
+  assert.equal(readGift({ prize, code: 'ABCDEF12', code_direct_delivery: {} }, true), null);
+  assert.equal(readGift({ prize: { type: 1 }, code: 'ABCDEF12' }, true), null);
+  assert.equal(readGift({ sn: 'SAMPLE12' }, false)?.code,'SAMPLE12');
+});
+
+test('TapTap version gifts only include received Genshin codes and do not infer expiry from the event', async t => {
+  const gift = { app_id:168332, label:'《原神》8.1新版本礼包', is_received:true, sn:'VERSION123', expired_time:0 };
+  const result = readVersionGifts({ activity_list: [
+    { label_type:'check_in', game_number_list:[gift] },
+    { label_type:'gift', end_time:1900000000, game_number_list:[
+      gift, { ...gift, app_id:123 }, { ...gift, label:'原神预约礼包' }, { ...gift, is_received:false },
+      { ...gift, sn:'***' }, { ...gift, can_delivery:true }
+    ] }
+  ] });
+  assert.deepEqual(result, { gifts:[{ title:gift.label, code:gift.sn, expiresAt:null }], needsClaim:true });
+  let version = result;
+  const web: TapBrowser = {
+    async login() { return { image:'test',session:async()=>({cookies:[],origins:[]}),close:async()=>{} }; },
+    async open(_,receive) { receive(version);return null; }
+  };
+  const h=await harness(t,undefined,undefined,undefined,undefined,web);
+  const manual=(await h.api('POST','/taptap/codes',{code:gift.sn})).json().data.codes[0];
+  await h.api('PATCH','/taptap/codes/'+manual.id,{used:true});
+  const login=(await h.api('POST','/taptap/login')).json().data;
+  await h.api('POST','/taptap/login/'+login.id);
+  await h.tap.run(false);
+  const synced=(await h.api('POST','/taptap/sync')).json().data;
+  assert.equal(synced.codes.length,1); assert.equal(synced.codes[0].source,'version');
+  assert.equal(synced.codes[0].used,true); assert.equal(synced.codes[0].id,manual.id);
+  version={gifts:[{...result.gifts[0]!,code:'VERSION124',title:'《原神》8.2新版本礼包'}],needsClaim:false};
+  assert.equal((await h.tap.run(false)).codes.length,2);
+  assert.equal((await h.tap.run(false)).codes.length,2);
+});
+
+test('TapTap QR, daily check-in, reward history, rollovers, paused scheduler and unknown writes', async t => {
+  let signed = false, claimed = false, signs = 0, claims = 0, key = 'summer', lost = false;
+  const state = { cookies: [], origins: [{origin:'https://www.taptap.cn',localStorage:[{name:'fake',value:'synthetic-session'}]}] };
+  const gift = {code:'TESTREWARD1',title:'摩拉',expiresAt:null};
+  const browser: TapBrowser = {
+    async login(){return {image:'data:image/png;base64,dGVzdA==',session:async()=>state,close:async()=>{}};},
+    async open(session) {
+      assert.deepEqual(session,state);
+      return {event:{key,title:key,duration:'本周',url:'https://www.taptap.cn/events/game-sign/'+key,active:true,awards:[21],total:1,grouped:true},
+        read:async()=>({signed,days:Number(signed),disabled:signed,claimable:signed&&!claimed?[21]:[]}),
+        sign:async()=>{signs++; if(lost)throw Error('lost response'); signed=true;},
+        claim:async award=>{ assert.equal(award,21); claims++;claimed=true;return gift;},
+        gifts:async()=>claimed?[gift]:[],session:async()=>state,close:async()=>{} };
+    }
+  };
+  const h=await harness(t,undefined,undefined,undefined,undefined,browser);
+  assert.equal((await h.app.inject('/api/v1/taptap')).statusCode,401);
+  assert.equal((await h.api('GET','/taptap')).json().data.connected,false);
+  const qr=(await h.api('POST','/taptap/login')).json().data;
+  await assert.rejects(h.tap.poll('another-session', qr.id));
+  assert.equal((await h.api('POST','/taptap/login/'+qr.id)).json().data.state,'connected');
+  const result=(await h.api('POST','/taptap/run')).json().data;
+  assert.equal(result.codes.length,1);assert.equal(result.signed,true);
+  assert.equal(signs,1);assert.equal(claims,1);
+  await h.api('POST','/taptap/sync');
+  const used=await h.api('PATCH','/taptap/codes/'+result.codes[0].id,{used:true});
+  assert.equal(used.json().data.codes[0].used,true);
+  assert.equal((await h.api('POST','/taptap/codes',{code:'testreward1'})).statusCode,409);
+  assert.equal((await h.api('POST','/taptap/codes',{code:'BONUS2026'})).json().data.codes.length,2);
+  const rows=h.store.db.prepare('SELECT json FROM documents WHERE kind LIKE ?').all('tap%');
+  assert.doesNotMatch(JSON.stringify(rows),/synthetic-session|TESTREWARD1|BONUS2026/);
+  key='winter';signed=false;claimed=false;lost=true;
+  await h.api('PATCH','/taptap',{enabled:false});
+  const future=Date.parse(day()+'T06:01:00+08:00')+86400000;
+  await h.tap.tick(future);
+  assert.equal(signs,1);
+  await h.api('PATCH','/taptap',{enabled:true});
+  await h.tap.tick(future-120000);
+  assert.equal(signs,1);
+  await h.tap.tick(future);
+  assert.equal(signs,2);
+  await h.tap.run(true);
+  assert.equal(signs,2);
+  assert.equal(h.tap.panel().activity,'winter');
+  assert.equal(h.tap.panel().signed,false);
+  const detached=(await h.api('DELETE','/taptap')).json().data;
+  assert.equal(detached.connected,false);assert.equal(detached.codes.length,2);
+  assert.equal(h.store.get('tap','session'),undefined);
 });
 
 test('all contract operations have been exercised with schema-valid HTTP responses', () => {

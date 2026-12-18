@@ -18,6 +18,9 @@
   ],
   "tags": [
     {
+      "name": "TapTap"
+    },
+    {
       "name": "System"
     },
     {
@@ -49,6 +52,459 @@
     }
   ],
   "paths": {
+    "/taptap": {
+      "get": {
+        "tags": [
+          "TapTap"
+        ],
+        "operationId": "getTapPanel",
+        "summary": "查看原神签到与兑换码",
+        "description": "查看原神签到与兑换码",
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TapPanelResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "TapTap"
+        ],
+        "operationId": "scheduleTap",
+        "summary": "切换每日签到",
+        "description": "切换每日签到",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TapSchedule"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TapPanelResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "TapTap"
+        ],
+        "operationId": "disconnectTap",
+        "summary": "退出 TapTap 并保留兑换码",
+        "description": "退出 TapTap 并保留兑换码",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TapPanelResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taptap/login": {
+      "post": {
+        "tags": [
+          "TapTap"
+        ],
+        "operationId": "createTapLogin",
+        "summary": "创建官方扫码登录",
+        "description": "创建官方扫码登录",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TapLoginResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taptap/login/{flowId}": {
+      "post": {
+        "tags": [
+          "TapTap"
+        ],
+        "operationId": "pollTapLogin",
+        "summary": "确认扫码登录",
+        "description": "确认扫码登录",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          },
+          {
+            "in": "path",
+            "name": "flowId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TapLoginResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taptap/run": {
+      "post": {
+        "tags": [
+          "TapTap"
+        ],
+        "operationId": "runTap",
+        "summary": "签到并领取礼包",
+        "description": "签到并领取礼包",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TapPanelResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taptap/sync": {
+      "post": {
+        "tags": [
+          "TapTap"
+        ],
+        "operationId": "syncTap",
+        "summary": "只同步活动和已有礼包",
+        "description": "只同步活动和已有礼包",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TapPanelResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taptap/codes": {
+      "post": {
+        "tags": [
+          "TapTap"
+        ],
+        "operationId": "saveTapCode",
+        "summary": "手动收录签到码",
+        "description": "手动收录签到码",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TapCodeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TapPanelResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/taptap/codes/{codeId}": {
+      "patch": {
+        "tags": [
+          "TapTap"
+        ],
+        "operationId": "markTapCode",
+        "summary": "标记兑换码状态",
+        "description": "标记兑换码状态",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Csrf"
+          },
+          {
+            "in": "path",
+            "name": "codeId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TapUsed"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TapPanelResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -2383,6 +2839,236 @@
       }
     },
     "schemas": {
+      "TapCode": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["daily", "version", "manual"]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "activity": {
+            "type": "string"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "used": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "id",
+          "title",
+          "code",
+          "activity",
+          "receivedAt",
+          "expiresAt",
+          "used"
+        ]
+      },
+      "TapPanel": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "busy": {
+            "type": "boolean"
+          },
+          "activity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "signed": {
+            "type": "boolean"
+          },
+          "checkedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "message": {
+            "type": "string"
+          },
+          "codes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TapCode"
+            }
+          }
+        },
+        "required": [
+          "connected",
+          "enabled",
+          "paused",
+          "busy",
+          "activity",
+          "url",
+          "duration",
+          "days",
+          "total",
+          "signed",
+          "checkedAt",
+          "message",
+          "codes"
+        ]
+      },
+      "TapLogin": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "connected",
+              "expired"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "image",
+          "expiresAt",
+          "state"
+        ]
+      },
+      "TapSchedule": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "TapCodeInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{6,64}$"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "TapUsed": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "used": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "used"
+        ]
+      },
+      "TapPanelResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TapPanel"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ]
+      },
+      "TapLoginResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TapLogin"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ]
+      },
       "ErrorDetails": {
         "type": "object",
         "additionalProperties": false,
