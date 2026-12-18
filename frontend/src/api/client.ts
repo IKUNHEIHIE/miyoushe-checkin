@@ -1,5 +1,5 @@
 import type {
-  TapPanel,
+  TapPanel, TapRecordPage,
   TapLogin,
   Account,
   AccountPage,
@@ -216,6 +216,9 @@ async function request<T>(opts: RequestOptions): Promise<SuccessEnvelope<T>> {
 }
 
 export const apiClient = {
+  listTapRecords: (cursor?: string) => request<TapRecordPage>({
+    operationId: 'listTapRecords', method: 'GET', path: '/taptap/records', query: { cursor, limit: 20 }
+  }),
   getTapPanel: () => request<TapPanel>({ operationId: 'getTapPanel', method: 'GET', path: '/taptap' }),
   createTapLogin: () => request<TapLogin>({ operationId: 'createTapLogin', method: 'POST', path: '/taptap/login', requiresCsrf: true }),
   pollTapLogin: (id: string) => request<TapLogin>({ operationId: 'pollTapLogin', method: 'POST', path: '/taptap/login/' + id, requiresCsrf: true }),

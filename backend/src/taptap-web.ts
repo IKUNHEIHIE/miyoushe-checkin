@@ -30,6 +30,26 @@ const changed = () => new Fault(502, 'UPSTREAM_ERROR', 'TapTap 活动页面有�
 const expired = () => new Fault(409, 'ACCOUNT_REAUTH_REQUIRED', 'TapTap 登录已过期，请重新扫码。');
 const unavailable = () => new Fault(502, 'UPSTREAM_ERROR', '暂时无法读取 TapTap 活动，请稍后再试。');
 
+// TapTap's activity page submits form fields for both check-in and reward collection.
+export function tapForm(fields: Record<string, string | number>) {
+  const form = new URLSearchParams();
+  for (const [key, value] of Object.entries(fields)) form.set(key, String(value));
+  return form.toString();
+}
+
+export function tapFailure(status: number, path: string, message: unknown) {
+  if (status === 401) return expired();
+  const action = path === 'check_in' ? '签到' : path.endsWith('accept-award') || path.endsWith('accept_award') ? '领取礼包' : '查询';
+  const prefix = 'TapTap ' + action + '失败（HTTP ' + status + '）';
+  if (status === 400 && typeof message === 'string' && message.includes('必填')) {
+    const field = ['activity_code', 'award_id'].find(key => message.includes(key));
+    return new Fault(422, 'CAPABILITY_UNAVAILABLE', prefix + '，缺少必填参数' + (field ? ' ' + field : '') + '。');
+  }
+  if (status === 403 || status === 429 || (typeof message === 'string' && /验证|客户端|频繁/.test(message)))
+    return new Fault(422, 'CAPABILITY_UNAVAILABLE', prefix + '，请在 App 内核对签到或验证，再同步礼包。');
+  return new Fault(502, 'UPSTREAM_ERROR', prefix + '，请稍后同步并核对结果。');
+}
+
 export function discover(html: string) {
   // Only follow the game-sign link of an announced Genshin check-in, never arbitrary page links.
   const content = html.replaceAll('\\u002F', '/');
@@ -174,14 +194,12 @@ export class TapWeb implements TapBrowser {
           const r = await fetch(url, { method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(10000),
             headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest',
               ...(token ? { 'X-XSRF-TOKEN': decodeURIComponent(token) } : {}),
-              ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-          return { status: r.status, json: await r.json() };
-        }, { url: origin + base + path + query, body });
+              ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' } : {}) }, body });
+          return { status: r.status, json: await r.json().catch(() => null) };
+        }, { url: origin + base + path + query, body: body ? tapForm(body) : undefined });
         const { status, json } = response;
-        if (status === 401) throw expired();
         if (status !== 200 || json?.success !== true) {
-          if (body || status === 403) throw new Fault(422,'CAPABILITY_UNAVAILABLE','TapTap 未确认操作，请在 App 内完成签到或验证，再同步礼包。');
-          throw unavailable();
+          throw tapFailure(status, path, json?.data?.msg);
         }
         return json.data;
       };

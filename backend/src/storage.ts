@@ -47,7 +47,7 @@ export class Storage {
   }
   tx<T>(fn: () => T): T { this.db.exec('BEGIN IMMEDIATE'); try { const value = fn(); this.db.exec('COMMIT'); return value; } catch (e) { this.db.exec('ROLLBACK'); throw e; } }
   get<T>(kind: string, key: string): T | undefined { const row = this.db.prepare('SELECT json FROM documents WHERE kind=? AND id=?').get(kind, key) as { json: string } | undefined; return row ? JSON.parse(row.json) as T : undefined; }
-  put<T>(kind: string, key: string, value: T) { this.db.prepare('INSERT INTO documents(kind,id,json,created_at) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json').run(kind, key, JSON.stringify(value), iso()); }
+  put<T>(kind: string, key: string, value: T, createdAt = iso()) { this.db.prepare('INSERT INTO documents(kind,id,json,created_at) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json').run(kind, key, JSON.stringify(value), createdAt); }
   remove(kind: string, key: string) { this.db.prepare('DELETE FROM documents WHERE kind=? AND id=?').run(kind, key); }
   all<T>(kind: string): T[] { return (this.db.prepare('SELECT json FROM documents WHERE kind=? ORDER BY created_at DESC,id DESC').all(kind) as { json: string }[]).map(r => JSON.parse(r.json) as T); }
   limit(key: string, maximum: number, windowMs: number) {

@@ -2788,6 +2788,55 @@
           }
         }
       }
+    },
+    "/taptap/records": {
+      "get": {
+        "tags": [
+          "TapTap"
+        ],
+        "operationId": "listTapRecords",
+        "summary": "查看 TapTap 签到和礼包同步记录",
+        "description": "查看 TapTap 签到和礼包同步记录",
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TapRecordPageResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -2845,7 +2894,11 @@
         "properties": {
           "source": {
             "type": "string",
-            "enum": ["daily", "version", "manual"]
+            "enum": [
+              "daily",
+              "version",
+              "manual"
+            ]
           },
           "id": {
             "type": "string",
@@ -3923,7 +3976,10 @@
           },
           "mode": {
             "type": "string",
-            "enum": ["web", "community"],
+            "enum": [
+              "web",
+              "community"
+            ],
             "description": "省略时使用网页登录以兼容旧客户端。community 使用一次短信验证获取社区打卡和游戏福利凭据。"
           },
           "targetAccountId": {
@@ -5276,6 +5332,12 @@
             "items": {
               "$ref": "#/components/schemas/Run"
             }
+          },
+          "tapNeedsAttention": {
+            "type": "boolean"
+          },
+          "mysNeedsAttention": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5830,6 +5892,108 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/GameRolesSnapshot"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ]
+      },
+      "TapRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "manual",
+              "sync",
+              "login",
+              "snapshot"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed",
+              "pending",
+              "skipped",
+              "snapshot"
+            ]
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "activity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "days": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "gained": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "state",
+          "checkedAt",
+          "activity",
+          "days",
+          "total",
+          "gained",
+          "message"
+        ]
+      },
+      "TapRecordPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TapRecord"
+            }
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ]
+      },
+      "TapRecordPageResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TapRecordPage"
           },
           "requestId": {
             "type": "string",

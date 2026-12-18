@@ -1,3 +1,4 @@
+import { PlatformSwitch } from '../components/Platform';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -265,7 +266,7 @@ export const RunsPage: React.FC = () => {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h1 className="page-title">签到记录</h1>
+          <div className="platform-heading"><h1 className="page-title">签到记录</h1><PlatformSwitch /></div>
           <p className="page-subtitle">查看每次签到的奖励和需要处理的任务。</p>
         </div>
 

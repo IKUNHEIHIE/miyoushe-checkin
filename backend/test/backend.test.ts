@@ -14,7 +14,8 @@ import addFormats from 'ajv-formats';
 import { DatabaseSync } from 'node:sqlite';
 import { MihoyoGames, roleId } from '../src/games.js';
 import { WebQrUpstream } from '../src/qr-login.js';
-import { discover, readGift, readEvent, readProgress, readVersionGifts, type TapBrowser } from '../src/taptap-web.js';
+import { TapTap } from '../src/taptap.js';
+import { discover, readGift, readEvent, readProgress, readVersionGifts, tapForm, tapFailure, type TapBrowser } from '../src/taptap-web.js';
 import type { BoundRole, GameInfo, GameUpstream } from '../src/games.js';
 
 const spec = JSON.parse(readFileSync(new URL('../../docs/openapi.json', import.meta.url), 'utf8'));
@@ -420,6 +421,7 @@ test('scheduled games finish before community verification and remain complete a
   assert.equal((await h.api('GET', '/challenges/' + scheduled.challengeId)).statusCode, 410);
   assert.equal(h.worker.run(scheduled.id).state, 'partially_succeeded');
   assert.equal(h.worker.run(scheduled.id).error?.code, 'CHALLENGE_EXPIRED');
+  assert.equal((await h.api('GET', '/dashboard')).json().data.mysNeedsAttention, true);
   const path = '/accounts/' + h.a.id + '/runs';
   const request = { communityIds: [2], taskKinds: ['community_sign'], gameRoleIds: [] };
   const first = (await h.api('POST', path, request)).json().data;
@@ -440,6 +442,7 @@ test('scheduled games finish before community verification and remain complete a
   const result = await h.api('POST', '/challenges/' + next.challengeId + '/submit', submit);
   assert.equal(result.statusCode, 200, result.body);
   assert.equal(h.worker.run(next.id).confirmedRewardPoints, 30);
+  assert.equal((await h.api('GET', '/dashboard')).json().data.mysNeedsAttention, false);
   assert.equal(h.gamesFake.calls.length, 3);
 });
 
@@ -561,6 +564,18 @@ test('cancel during role discovery prevents writes; cross-midnight game writes s
   assert.equal(r.state, 'outcome_unknown'); assert.deepEqual(r.steps[0]!.rewards, []); assert.equal(h.games.snapshot(h.a.id).stale, true); assert.equal(h.gamesFake.calls.length, 1);
 });
 
+test('TapTap submits form fields for signing and claiming, and reports missing fields without echoing secrets', () => {
+  assert.equal(tapForm({ activity_code: 'summer-01' }), 'activity_code=summer-01');
+  assert.equal(tapForm({ award_id: 937 }), 'award_id=937');
+  assert.equal(tapForm({ activity_code: 'a+b&c' }), 'activity_code=a%2Bb%26c');
+  const failure = tapFailure(400, 'check_in', '「activity_code」必填 sensitive-value');
+  assert.match(failure.message, /签到失败.*400.*activity_code/);
+  assert.doesNotMatch(failure.message, /sensitive-value|验证/);
+  assert.match(tapFailure(400, 'v2/check-in-accept-award', '「award_id」必填').message, /领取礼包失败.*award_id/);
+  assert.equal(tapFailure(401, 'check_in', null).code, 'ACCOUNT_REAUTH_REQUIRED');
+  assert.equal(tapFailure(503, 'check_in', null).code, 'UPSTREAM_ERROR');
+});
+
 test('TapTap only uses Genshin activities and physical or directly delivered prizes never become codes', () => {
   assert.equal(discover('"check_in","签到","原神8.1版本签到活动","tap","/events/game-sign/next-id"'), 'next-id');
   assert.throws(() => discover('"check_in","签到","其他游戏签到","tap","/events/game-sign/wrong"'));
@@ -623,6 +638,14 @@ test('TapTap QR, daily check-in, reward history, rollovers, paused scheduler and
   const h=await harness(t,undefined,undefined,undefined,undefined,browser);
   assert.equal((await h.app.inject('/api/v1/taptap')).statusCode,401);
   assert.equal((await h.api('GET','/taptap')).json().data.connected,false);
+  assert.equal((await h.app.inject('/api/v1/taptap/records')).statusCode,401);
+  h.store.put('tap','status',{enabled:false,activity:'previous',checkedAt:new Date().toISOString(),days:2,total:7,message:'历史结果'});
+  new TapTap(h.accounts, browser);
+  new TapTap(h.accounts, browser);
+  const previous=(await h.api('GET','/taptap/records')).json().data.items;
+  assert.equal(previous.length,1);
+  assert.equal(previous[0].source,'snapshot');
+  assert.equal(previous[0].gained,null);
   const qr=(await h.api('POST','/taptap/login')).json().data;
   await assert.rejects(h.tap.poll('another-session', qr.id));
   assert.equal((await h.api('POST','/taptap/login/'+qr.id)).json().data.state,'connected');
@@ -630,6 +653,11 @@ test('TapTap QR, daily check-in, reward history, rollovers, paused scheduler and
   assert.equal(result.codes.length,1);assert.equal(result.signed,true);
   assert.equal(signs,1);assert.equal(claims,1);
   await h.api('POST','/taptap/sync');
+  const records=(await h.api('GET','/taptap/records?limit=1')).json().data;
+  assert.equal(records.items[0].source,'sync');
+  assert.equal(records.page.hasMore,true);
+  const next=(await h.api('GET','/taptap/records?cursor='+records.page.nextCursor)).json().data;
+  assert.ok(next.items.some((r: any)=>r.source==='login' && r.gained===1 && r.state==='succeeded'));
   const used=await h.api('PATCH','/taptap/codes/'+result.codes[0].id,{used:true});
   assert.equal(used.json().data.codes[0].used,true);
   assert.equal((await h.api('POST','/taptap/codes',{code:'testreward1'})).statusCode,409);
@@ -650,6 +678,12 @@ test('TapTap QR, daily check-in, reward history, rollovers, paused scheduler and
   assert.equal(signs,2);
   assert.equal(h.tap.panel().activity,'winter');
   assert.equal(h.tap.panel().signed,false);
+  assert.equal((await h.api('GET','/dashboard')).json().data.tapNeedsAttention,true);
+  const history=(await h.api('GET','/taptap/records')).json().data.items;
+  assert.ok(history.some((r: any)=>r.source==='scheduled' && r.state==='pending'));
+  signed=true; claimed=true;
+  await h.tap.run(false);
+  assert.equal((await h.api('GET','/dashboard')).json().data.tapNeedsAttention,false);
   const detached=(await h.api('DELETE','/taptap')).json().data;
   assert.equal(detached.connected,false);assert.equal(detached.codes.length,2);
   assert.equal(h.store.get('tap','session'),undefined);

@@ -1,3 +1,4 @@
+import { PlatformSwitch } from '../components/Platform';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -429,7 +430,7 @@ export const AccountsPage: React.FC = () => {
     <div className="page-container">
       <div className="page-header">
         <div>
-          <h1 className="page-title">账号管理</h1>
+          <div className="platform-heading"><h1 className="page-title">账号管理</h1><PlatformSwitch /></div>
           <p className="page-subtitle">检查登录状态，管理各账号的签到计划。</p>
         </div>
 

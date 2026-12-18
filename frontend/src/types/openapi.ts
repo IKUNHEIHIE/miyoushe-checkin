@@ -541,6 +541,8 @@ export interface NotificationTest {
 }
 
 export interface Dashboard {
+  tapNeedsAttention?: boolean;
+  mysNeedsAttention?: boolean;
   businessDate: string;
   accountCount: number;
   activeAccountCount: number;
@@ -640,6 +642,14 @@ export interface TapCode {
   source: 'daily' | 'version' | 'manual';
   id: string; title: string; code: string; activity: string; receivedAt: string; expiresAt: string | null; used: boolean;
 }
+export interface TapRecord {
+  id: string;
+  source: 'scheduled' | 'manual' | 'sync' | 'login' | 'snapshot';
+  state: 'succeeded' | 'failed' | 'pending' | 'skipped' | 'snapshot';
+  checkedAt: string; activity: string | null; days: number; total: number;
+  gained: number | null; message: string;
+}
+export interface TapRecordPage { items: TapRecord[]; page: PageInfo }
 export interface TapPanel {
   connected: boolean; enabled: boolean; paused: boolean; busy: boolean;
   activity: string | null; url: string | null; duration: string | null;

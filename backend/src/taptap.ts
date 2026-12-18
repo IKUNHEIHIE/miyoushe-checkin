@@ -2,8 +2,9 @@ import { day, Fault, hash, id, iso, type Api } from './core.js';
 import type { Accounts } from './accounts.js';
 import type { TapBrowser, TapGift, TapPage, TapSession } from './taptap-web.js';
 
+type TapRecord = Api['TapRecord'];
 type Status = Pick<Api['TapPanel'], 'activity' | 'url' | 'duration' | 'days' | 'total' | 'message' | 'checkedAt'> &
-  { signedOn?: string; attemptedOn?: string; enabled: boolean; pending?: string; retryAt?: number };
+  { signedOn?: string; attemptedOn?: string; enabled: boolean; pending?: string; retryAt?: number; lastResult?: TapRecord['state'] };
 type Login = Awaited<ReturnType<TapBrowser['login']>> & { id: string; owner: string; expires: number; timer: NodeJS.Timeout };
 const initial = (): Status => ({ activity: null, url: null, duration: null, days: 0, total: 0, checkedAt: null, message: '', enabled: false });
 
@@ -12,11 +13,28 @@ export class TapTap {
   private work?: Promise<void>;
   private login?: Login;
   private loggingIn = false;
-  constructor(private accounts: Accounts, private web: TapBrowser) {}
+  constructor(private accounts: Accounts, private web: TapBrowser) {
+    const s = this.status();
+    // Older installations only kept the most recent status, without a trigger or gift count.
+    if (s.checkedAt && !s.lastResult) this.record(s, 'snapshot', 'snapshot', null);
+  }
   private get store() { return this.accounts.store; }
   private status() { return this.store.get<Status>('tap', 'status') ?? initial(); }
   private save(s: Status) { this.store.put('tap', 'status', s); }
   private connected() { return !!this.store.get('tap', 'session'); }
+  needsAttention() {
+    const s = this.status();
+    return !!s.pending || s.lastResult === 'failed' || s.lastResult === 'pending' ||
+      (!!s.checkedAt && !this.connected());
+  }
+  private record(s: Status, source: TapRecord['source'], state: TapRecord['state'], gained: number | null) {
+    const record: TapRecord = { id: id(), source, state, gained, checkedAt: s.checkedAt!,
+      activity: s.activity, days: s.days, total: s.total, message: s.message };
+    this.store.tx(() => {
+      this.save({ ...s, lastResult: state });
+      this.store.put('tap_record', record.id, record, record.checkedAt);
+    });
+  }
   private setSession(session: TapSession) { this.store.put('tap', 'session', this.store.vault.seal(session, 'tap-session')); }
   private idle() {
     if (this.work || this.loggingIn) throw new Fault(409, 'ACCOUNT_BUSY', 'TapTap 正在处理请求，请稍后再试。');
@@ -109,7 +127,7 @@ export class TapTap {
     if (!session) return result;
     this.endLogin();
     this.store.tx(() => { this.setSession(session); this.save({ ...initial(), enabled: true, message: '已连接 TapTap，正在核对本期活动。' }); });
-    void this.run(!this.accounts.settings().pauseScheduler).catch(() => {});
+    void this.run(!this.accounts.settings().pauseScheduler, 'login').catch(() => {});
     return { ...result, state: 'connected' };
   }
 
@@ -128,21 +146,22 @@ export class TapTap {
     if (this.work || !s.enabled || this.accounts.settings().pauseScheduler || !this.connected()) return;
     if (now < Date.parse(day(now) + 'T06:00:00+08:00')) return;
     if (s.attemptedOn === day(now) && (!s.retryAt || now < s.retryAt)) return;
-    await this.run(true);
+    await this.run(true, 'scheduled');
   }
-  async run(sign: boolean) {
+  async run(sign: boolean, source: TapRecord['source'] = sign ? 'manual' : 'sync') {
     if (!this.work) {
       if (!this.connected()) throw new Fault(409, 'ACCOUNT_REAUTH_REQUIRED', '请先扫码登录 TapTap。');
-      this.work = this.execute(sign).finally(() => { this.work = undefined; });
+      this.work = this.execute(sign, source).finally(() => { this.work = undefined; });
     }
     await this.work;
     return this.panel();
   }
-  private async execute(sign: boolean) {
+  private async execute(sign: boolean, source: TapRecord['source']) {
     const today = day();
     const s = this.status();
     let tab: TapPage | null = null, gained = 0;
     let versionNotice = '';
+    let state: TapRecord['state'] = 'skipped';
     if (sign) { s.attemptedOn = today; s.retryAt = undefined; }
     const collect = (gift: TapGift | null) => { if (gift && this.collect(gift, s.activity!)) gained++; };
     try {
@@ -198,6 +217,9 @@ export class TapTap {
         progress.signed ? '今日已签到' : progress.days >= event.total ? '本期签到已完成' :
         progress.disabled ? '请在 TapTap App 查看签到条件' : '今日尚未签到';
       s.message = summary + (gained ? '。' : '，暂无新增兑换码。');
+      const incomplete = !progress.signed && progress.days < event.total;
+      if (s.pending || (event.active && incomplete && (sign || s.attemptedOn === today))) state = 'pending';
+      else if (event.active || !sign) state = 'succeeded';
       if (sign && !event.active) s.retryAt = Date.now() + 4 * 3600000;
     } catch (e) {
       if (e instanceof Fault && e.code === 'ACCOUNT_REAUTH_REQUIRED') {
@@ -207,12 +229,14 @@ export class TapTap {
         if (tab) try { for (const gift of await tab.gifts()) collect(gift); } catch { /* Keep the original failure. */ }
         if (sign && !s.pending && !(e instanceof Fault && e.code === 'CAPABILITY_UNAVAILABLE')) s.retryAt = Date.now() + 2 * 3600000;
       }
+      state = s.pending && this.connected() ? 'pending' : 'failed';
       s.message = e instanceof Fault ? e.message : s.pending ? '请求结果待确认，请同步礼包或在 App 内核对。' : 'TapTap 连接失败，请稍后重试。';
     } finally {
       if (gained) s.message += '新增 ' + gained + ' 个兑换码。';
       s.message += versionNotice;
-      s.checkedAt = iso(); this.save(s);
-      await tab?.close().catch(() => {});
+      s.checkedAt = iso();
+      try { this.record(s, source, state, gained); }
+      finally { await tab?.close().catch(() => {}); }
     }
   }
 }

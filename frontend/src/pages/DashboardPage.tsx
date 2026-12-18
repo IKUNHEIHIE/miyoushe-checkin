@@ -1,7 +1,8 @@
+import { DailyBanner, PlatformSwitch } from '../components/Platform';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  CalendarCheck, CalendarDays, Plus, RefreshCw, ChevronRight, Settings2,
+  CalendarCheck, Plus, RefreshCw, ChevronRight, Settings2,
   Clock3, Gamepad2, Coins, CircleCheck, CircleAlert, UserRound, History
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
@@ -300,24 +301,18 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="page-container sign-page">
-      <header className="lake-banner">
-        <div className="today-date">
-          <CalendarDays size={16} />
-          {new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'long' }).format(Date.now())}
-        </div>
-        <h1>今日签到</h1>
-        <div className="today-stats">
-          <div>可用账号<strong>{summary ? summary.activeAccountCount : '–'}<small> / {summary?.accountCount ?? '–'}</small></strong></div>
-          <div>今日米游币<strong>{summary ? '+' + summary.todayConfirmedRewardPoints : '–'}</strong></div>
-        </div>
-      </header>
-      <div className="section-heading">
+      <DailyBanner>
+        <div>可用账号<strong>{summary ? summary.activeAccountCount : '–'}<small> / {summary?.accountCount ?? '–'}</small></strong></div>
+        <div>今日米游币<strong>{summary ? '+' + summary.todayConfirmedRewardPoints : '–'}</strong></div>
+      </DailyBanner>
+      <div className="section-heading platform-heading">
         <h2>我的账号</h2>
+        <PlatformSwitch summary={summary} />
         <button type="button" className="icon-btn" onClick={refresh} aria-label="刷新" title="刷新" disabled={refreshing}>
           <RefreshCw size={16} className={refreshing ? 'spin' : ''} />
         </button>
         <button type="button" className="btn btn-primary add-account" onClick={openAddAccount} aria-label="添加米游社账号">
-          <Plus size={17} />添加账号
+          <Plus size={17} /><span>添加账号</span>
         </button>
       </div>
       {paused && <p className="alert-banner alert-warning" role="status">全局自动签到已暂停。<Link to="/settings">打开设置</Link></p>}

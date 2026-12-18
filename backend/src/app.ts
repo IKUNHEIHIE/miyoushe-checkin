@@ -95,6 +95,7 @@ export async function buildApp(config: Config, options: { upstream?: Upstream; g
   type Context = { request: FastifyRequest; params: Record<string, string>; query: any; body: any };
   const methods: Record<string, (c: Context) => unknown | Promise<unknown>> = {
     getTapPanel: () => tap.panel(),
+    listTapRecords: ({ query }) => paginate(store.all<Api['TapRecord']>('tap_record'), query),
     createTapLogin: ({ request }) => tap.create(contexts.get(request)!.token),
     pollTapLogin: ({ request, params }) => tap.poll(contexts.get(request)!.token, params.flowId!),
     disconnectTap: () => tap.disconnect(),
@@ -124,7 +125,33 @@ export async function buildApp(config: Config, options: { upstream?: Upstream; g
     getAdminSession: ({ request }) => { const c = contexts.get(request)!; return { admin: { id: c.admin.id, username: c.admin.username }, expiresAt: c.expiresAt, csrfToken: store.vault.mac('csrf', c.token) }; },
     logoutAdmin: ({ request }) => { store.db.prepare('DELETE FROM sessions WHERE token_hash=?').run(hash(contexts.get(request)!.token)); return { accepted: true }; },
     getCapabilities: () => capabilities,
-    getDashboard: () => { const all = accounts.all(), runs = store.all<Api['Run']>('run'), today = runs.filter(r => r.businessDate === day()); return { businessDate: day(), accountCount: all.length, activeAccountCount: all.filter(a => a.enabled && a.status === 'active').length, actionRequiredCount: all.filter(a => ['reauth_required', 'verification_required'].includes(a.status)).length, todaySucceededRuns: today.filter(r => r.state === 'succeeded').length, todayFailedRuns: today.filter(r => ['failed', 'partially_succeeded', 'outcome_unknown'].includes(r.state)).length, todayConfirmedRewardPoints: today.reduce((n, r) => n + r.confirmedRewardPoints, 0), activeRuns: runs.filter(r => !terminalRuns.has(r.state)) }; },
+    getDashboard: () => {
+      const all = accounts.all(), runs = store.all<Api['Run']>('run'), businessDate = day();
+      const today = runs.filter(r => r.businessDate === businessDate);
+      const actionRequiredCount = all.filter(a => ['reauth_required', 'verification_required'].includes(a.status)).length;
+      const failed = (r: Api['Run']) => ['failed', 'partially_succeeded', 'outcome_unknown'].includes(r.state);
+      // Runs are newest first. A successful retry only clears the tasks it actually covered.
+      const enabled = new Set(all.filter(a => a.enabled).map(a => a.id));
+      const seen = new Set<string>();
+      const unresolved = today.some(r => {
+        if (!enabled.has(r.accountId) || r.state === 'canceled') return false;
+        if (r.state === 'awaiting_verification') return true;
+        if (!r.steps.length) return failed(r);
+        return r.steps.some(step => {
+          const key = [r.accountId, step.taskKind, step.gameRoleId ?? step.communityId].join(':');
+          if (seen.has(key) || step.state === 'skipped' || step.state === 'canceled') return false;
+          seen.add(key);
+          return ['failed', 'outcome_unknown', 'awaiting_verification'].includes(step.state);
+        });
+      });
+      return {
+        businessDate, accountCount: all.length, activeAccountCount: all.filter(a => a.enabled && a.status === 'active').length,
+        actionRequiredCount, mysNeedsAttention: !!actionRequiredCount || unresolved, tapNeedsAttention: tap.needsAttention(),
+        todaySucceededRuns: today.filter(r => r.state === 'succeeded').length, todayFailedRuns: today.filter(failed).length,
+        todayConfirmedRewardPoints: today.reduce((n, r) => n + r.confirmedRewardPoints, 0),
+        activeRuns: runs.filter(r => !terminalRuns.has(r.state))
+      };
+    },
     listAccounts: ({ query }) => paginate(accounts.all().filter(a => (!query.status || a.status === query.status) && (query.enabled === undefined || a.enabled === query.enabled)), query),
     getAccount: ({ params }) => accounts.get(params.accountId!),
     updateAccount: ({ params, body }) => accounts.patch(params.accountId!, body),

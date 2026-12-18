@@ -1,26 +1,46 @@
-.tap-page .page-header { flex-wrap: wrap; }
-.tap-page .section-heading > button { margin-left: auto; }
-.tap-page p, .tap-ticket-body h3 { margin: 0; }
-.tap-row, .tap-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.tap-banner {
-  background: linear-gradient(95deg, #edfbf6 20%, #edfbf6dd 45%, transparent 75%), url('../styles/lake.webp') center 55% / cover;
-  padding: 32px 36px; justify-content: space-between; min-height: 245px;
+.platform-heading { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.platform-switch {
+  display: inline-flex; padding: 3px; gap: 2px; background: #e6f1ef; border-radius: 12px;
 }
-.tap-info { max-width: 64%; color: #264f4c; }
-.tap-brand { font-size: 12px; font-weight: 750; letter-spacing: .09em; color: var(--accent-cobalt); }
-.tap-info h2 { margin: 10px 0; font-size: 24px; line-height: 1.4; }
-.tap-info > button, .tap-info .button-row { margin-top: 18px; }
-.tap-description { gap: 6px 16px; font-size: 13px; font-weight: 550; }
-.tap-description .tap-row { gap: 5px; }
-.tap-page .tap-message { margin-top: 14px; font-size: 13px; }
+.platform-switch button {
+  position: relative; color: #506d69; border: 0; background: transparent; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; padding: 6px 16px; border-radius: 9px;
+}
+.platform-switch button:hover { color: var(--accent-cobalt); }
+.platform-switch button[aria-pressed=true] {
+  color: var(--accent-cobalt); background: white; box-shadow: 0 1px 4px #163e3721;
+}
+.platform-dot { position: absolute; right: 5px; top: 5px; width: 6px; height: 6px; background: #d74449; border-radius: 50%; }
+.tap-page .section-heading > button.btn { margin-left: auto; }
+.tap-page .section-heading .tap-settings { color: var(--ink-secondary); text-decoration: none; }
+.tap-account .latest-run { text-decoration: none; color: var(--ink-secondary); }
+.tap-account .latest-run:hover { color: var(--accent-cobalt); }
+.tap-page p, .tap-ticket-body h3 { margin: 0; }
+.tap-page .alert-banner { margin-bottom: 15px; }
+.tap-row, .tap-summary, .tap-connect { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tap-connect, .tap-summary { justify-content: space-between; gap: 16px; padding-bottom: 21px; }
+.tap-summary { margin-top: 17px; }
+.tap-summary > div:first-child, .tap-info { flex: 1 1 340px; min-width: 0; }
+.tap-info h2 { margin: 0 0 8px; font-size: 19px; }
+.tap-info > button { margin-top: 18px; }
+.tap-description { gap: 6px 16px; font-size: 13px; color: var(--ink-secondary); }
+.tap-description strong { color: var(--accent-cobalt); }
+.tap-management, .tap-info p, .tap-page .tap-message { color: var(--ink-secondary); font-size: 14px; }
+.tap-page .tap-message { margin-top: 10px; }
+.tap-management { display: grid; gap: 5px; margin: 18px 0; }
+.tap-account .tap-disconnect { color: var(--semantic-crimson); margin-left: auto; }
+.tap-history { padding-block: 4px; }
+.tap-record { display: grid; grid-template-columns: 210px 1fr; gap: 16px; padding: 20px 0; font-size: 14px; }
+.tap-record + .tap-record { border-top: 1px solid var(--border-hairline); }
+.tap-record time, .tap-record p { display: block; margin: 5px 0 0; color: var(--ink-secondary); font-size: 13px; }
+.tap-record .tap-row { justify-content: flex-start; }
 .tap-progress { display: flex; gap: 5px; max-width: 360px; margin-top: 12px; }
 .tap-progress i { flex: 1; height: 6px; border-radius: 4px; background: #ccdfdc; }
 .tap-progress i.done { background: #0a9880; }
 .tap-qr { background: white; border-radius: 16px; position: relative; padding: 22px; text-align: center; color: var(--ink-secondary); font-size: 13px; }
 .tap-qr img { display: block; width: 210px; height: auto; margin: 0 auto 8px; }
 .tap-qr button { position: absolute; right: 2px; top: 2px; }
-.tap-controls { margin: 12px 2px 0; gap: 8px 20px; }
-.tap-controls .btn, .tap-row > .badge, .tap-ticket-foot button { margin-left: auto; }
+.tap-ticket .tap-row > .badge, .tap-ticket-foot button { margin-left: auto; }
 .tap-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(325px,100%),1fr)); }
 .tap-page .tap-ticket { padding: 0; overflow: hidden; }
 .tap-ticket-body { padding: 20px; }
@@ -35,22 +55,24 @@
 .tap-empty svg { color: var(--accent-cobalt); }
 .tap-empty h3 { margin: 8px 0 5px; font-size: 16px; color: var(--ink-primary); }
 .tap-page form input { flex: 1; min-width: 140px; }
-@media (max-width: 960px) {
-  .site-bar { gap: 16px; }
-  .site-nav { gap: 13px; }
-  .admin-badge strong { max-width: 54px; }
-}
 @media (max-width: 800px) {
-  .site-nav { gap: 0; }
-  .tap-banner { padding: 120px 20px 22px; background: linear-gradient(to bottom, transparent 64px, #edfbf6eb 140px, #edfbf6 185px), url('../styles/lake.webp') right top / auto 195px no-repeat #edfbf6; }
-  .tap-banner:has(.tap-qr) { background: #edfbf6; padding-top: 20px; }
-  .tap-info { max-width: 100%; }
-  .tap-info h2 { font-size: 20px; }
-  .tap-qr { margin: 8px auto 0; max-width: 100%; }
+  .tap-qr { margin: 8px auto 0; max-width: 100%; padding: 16px; }
   .tap-qr img { max-width: 100%; }
-  .tap-row.tap-controls { gap: 5px 10px; }
-  .tap-controls > .text-muted { order: 3; width: 100%; }
-  .tap-page .page-header { gap: 8px; }
-  .tap-page .page-header .btn { padding: 6px 10px; }
   .tap-ticket-body { padding: 16px; }
+}
+@media (max-width: 540px) {
+  .platform-heading { gap: 6px; }
+  .platform-switch button { padding: 6px 11px; }
+  .platform-dot { right: 3px; top: 4px; }
+  .platform-heading .add-account span, .tap-settings span { display: none; }
+  .platform-heading .add-account, .platform-heading .tap-settings { padding: 8px; }
+  .tap-record { grid-template-columns: 1fr; gap: 9px; padding: 15px 0; }
+  .tap-record > div:first-child { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px; }
+  .tap-record time { margin: 0; font-size: 12px; }
+  .tap-summary .button-row { gap: 7px; }
+  .tap-summary .btn { padding: 7px 9px; }
+}
+@media (max-width: 360px) {
+  .platform-switch button { padding-inline: 9px; }
+  .platform-heading { gap: 4px; }
 }

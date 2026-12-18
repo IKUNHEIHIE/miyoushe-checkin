@@ -315,7 +315,7 @@ export class Worker {
   }
   private cleanup() {
     const cutoff = iso(Date.now() - this.accounts.settings().logRetentionDays * 86400000);
-    this.store.db.prepare("DELETE FROM documents WHERE kind='event' AND created_at<?").run(cutoff);
+    this.store.db.prepare("DELETE FROM documents WHERE kind IN ('event','tap_record') AND created_at<?").run(cutoff);
     this.store.db.prepare('DELETE FROM rate_limits WHERE expires_at<?').run(Date.now());
     this.store.db.prepare('DELETE FROM idempotency WHERE expires_at<?').run(Date.now());
   }

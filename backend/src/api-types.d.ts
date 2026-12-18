@@ -890,6 +890,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/taptap/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看 TapTap 签到和礼包同步记录
+         * @description 查看 TapTap 签到和礼包同步记录
+         */
+        get: operations["listTapRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1478,6 +1498,8 @@ export interface components {
             todayFailedRuns: number;
             todayConfirmedRewardPoints: number;
             activeRuns: components["schemas"]["Run"][];
+            tapNeedsAttention?: boolean;
+            mysNeedsAttention?: boolean;
         };
         HealthResponse: {
             data: components["schemas"]["Health"];
@@ -1628,6 +1650,30 @@ export interface components {
         };
         GameRolesSnapshotResponse: {
             data: components["schemas"]["GameRolesSnapshot"];
+            /** Format: uuid */
+            requestId: string;
+        };
+        TapRecord: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            source: "scheduled" | "manual" | "sync" | "login" | "snapshot";
+            /** @enum {string} */
+            state: "succeeded" | "failed" | "pending" | "skipped" | "snapshot";
+            /** Format: date-time */
+            checkedAt: string;
+            activity: string | null;
+            days: number;
+            total: number;
+            gained: number | null;
+            message: string;
+        };
+        TapRecordPage: {
+            items: components["schemas"]["TapRecord"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        TapRecordPageResponse: {
+            data: components["schemas"]["TapRecordPage"];
             /** Format: uuid */
             requestId: string;
         };
@@ -3454,6 +3500,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GameRolesSnapshotResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listTapRecords: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description opaque cursor，不由前端构造。 */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TapRecordPageResponse"];
                 };
             };
             /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
