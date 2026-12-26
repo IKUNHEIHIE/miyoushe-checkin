@@ -15,6 +15,8 @@ import type { MailSender } from './notifications.js';
 import { Storage } from './storage.js';
 import { MihoyoUpstream } from './upstream.js';
 import type { Upstream } from './upstream.js';
+import { Mall } from './mall.js';
+import { MallWeb, type MallSource } from './mall-web.js';
 import { Worker } from './worker.js';
 import { TapTap } from './taptap.js';
 import { TapWeb, type TapBrowser } from './taptap-web.js';
@@ -41,7 +43,7 @@ type AdminRow = { id: string; username: string; password_hash: string };
 type StoredResponse = { status: number; payload: unknown };
 type AuthContext = { admin: AdminRow; token: string; expiresAt: string };
 
-export async function buildApp(config: Config, options: { upstream?: Upstream; gamesUpstream?: Partial<GameUpstream>; qrUpstream?: Pick<WebQrUpstream, 'create' | 'poll'>; tapBrowser?: TapBrowser; mailSender?: MailSender; startWorker?: boolean } = {}) {
+export async function buildApp(config: Config, options: { mallSource?: MallSource; upstream?: Upstream; gamesUpstream?: Partial<GameUpstream>; qrUpstream?: Pick<WebQrUpstream, 'create' | 'poll'>; tapBrowser?: TapBrowser; mailSender?: MailSender; startWorker?: boolean } = {}) {
   const store = new Storage(config), accounts = new Accounts(store), challenges = new Challenges();
   const upstream = options.upstream ?? new MihoyoUpstream(config.timeoutMs);
   const tap = new TapTap(accounts, options.tapBrowser ?? new TapWeb());
@@ -50,6 +52,9 @@ export async function buildApp(config: Config, options: { upstream?: Upstream; g
   const verifyWebSession = options.gamesUpstream?.gameRoles ?? qrGames.gameRoles.bind(qrGames);
   const qrLogins = new QrLogins(accounts, options.qrUpstream ?? new WebQrUpstream(config.timeoutMs), verifyWebSession);
   const notifications = new Notifications(store, options.mailSender), logins = new Logins(accounts, upstream, challenges, verifyWebSession), worker = new Worker(accounts, upstream, challenges, notifications, games, () => logins.expire());
+  const mallSource = options.mallSource ?? new MallWeb(config.timeoutMs);
+  const mall = new Mall(accounts, upstream, options.mallSource ?? (config.mallEnabled ? mallSource : undefined),
+    worker.locks, notifications, mallSource);
   const app = Fastify({ logger: false, genReqId: () => id(), bodyLimit: 32768, requestTimeout: 60000, connectionTimeout: 65000 });
   await app.register(cookie);
   await app.register(cors, { origin: config.origins, credentials: true, methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key'], exposedHeaders: ['Retry-After'] });
@@ -94,6 +99,12 @@ export async function buildApp(config: Config, options: { upstream?: Upstream; g
   }
   type Context = { request: FastifyRequest; params: Record<string, string>; query: any; body: any };
   const methods: Record<string, (c: Context) => unknown | Promise<unknown>> = {
+    getMall: ({ params }) => mall.panel(params.accountId!),
+    refreshMall: ({ params }) => mall.refresh(params.accountId!),
+    previewMall: ({ params, body }) => mall.preview(params.accountId!, body.goodsId),
+    reserveMall: ({ params, body }) => mall.reserve(params.accountId!, body),
+    resolveMall: ({ params, body }) => mall.resolve(params.accountId!, params.orderId!, body.redeemed),
+    cancelMall: ({ params }) => mall.cancel(params.accountId!, params.orderId!),
     getTapPanel: () => tap.panel(),
     listTapRecords: ({ query }) => paginate(store.all<Api['TapRecord']>('tap_record'), query),
     createTapLogin: ({ request }) => tap.create(contexts.get(request)!.token),
@@ -221,7 +232,7 @@ export async function buildApp(config: Config, options: { upstream?: Upstream; g
       }
     });
   }
-  app.addHook('onClose', async () => { await Promise.all([worker.stop(), tap.stop()]); store.close(); });
-  await app.ready(); if (options.startWorker !== false) { worker.start(); tap.start(); }
-  return { app, store, accounts, logins, challenges, worker, notifications, games, tap };
+  app.addHook('onClose', async () => { await Promise.all([worker.stop(), tap.stop(), mall.stop()]); store.close(); });
+  await app.ready(); if (options.startWorker !== false) { worker.start(); tap.start(); mall.start(); }
+  return { app, store, accounts, logins, challenges, worker, notifications, games, tap, mall };
 }

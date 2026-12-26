@@ -1,4 +1,5 @@
 import type {
+  MallPanel, MallPreview, MallOrder, MallReservation,
   TapPanel, TapRecordPage,
   TapLogin,
   Account,
@@ -219,6 +220,12 @@ export const apiClient = {
   listTapRecords: (cursor?: string) => request<TapRecordPage>({
     operationId: 'listTapRecords', method: 'GET', path: '/taptap/records', query: { cursor, limit: 20 }
   }),
+  getMall: (id: string) => request<MallPanel>({ operationId: 'getMall', method: 'GET', path: '/accounts/' + id + '/mall' }),
+  refreshMall: (id: string) => request<MallPanel>({ operationId: 'refreshMall', method: 'POST', path: '/accounts/' + id + '/mall/refresh', requiresCsrf: true }),
+  previewMall: (id: string, goodsId: string) => request<MallPreview>({ operationId: 'previewMall', method: 'POST', path: '/accounts/' + id + '/mall/preview', body: { goodsId }, requiresCsrf: true }),
+  reserveMall: (id: string, body: MallReservation) => request<MallOrder>({ operationId: 'reserveMall', method: 'POST', path: '/accounts/' + id + '/mall/orders', body, requiresCsrf: true, requiresIdempotency: true }),
+  resolveMall: (id: string, orderId: string, redeemed: boolean) => request<MallOrder>({ operationId: 'resolveMall', method: 'PATCH', path: '/accounts/' + id + '/mall/orders/' + orderId, body: { redeemed }, requiresCsrf: true, requiresIdempotency: true }),
+  cancelMall: (id: string, orderId: string) => request<MallOrder>({ operationId: 'cancelMall', method: 'DELETE', path: '/accounts/' + id + '/mall/orders/' + orderId, requiresCsrf: true, requiresIdempotency: true }),
   getTapPanel: () => request<TapPanel>({ operationId: 'getTapPanel', method: 'GET', path: '/taptap' }),
   createTapLogin: () => request<TapLogin>({ operationId: 'createTapLogin', method: 'POST', path: '/taptap/login', requiresCsrf: true }),
   pollTapLogin: (id: string) => request<TapLogin>({ operationId: 'pollTapLogin', method: 'POST', path: '/taptap/login/' + id, requiresCsrf: true }),

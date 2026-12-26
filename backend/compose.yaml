@@ -15,6 +15,7 @@ services:
       COOKIE_SECURE: "true"
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?Set DATA_ENCRYPTION_KEY}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS}
+      MALL_ENABLED: ${MALL_ENABLED:-false}
       UPSTREAM_TIMEOUT_MS: "15000"
     volumes:
       - backend_data:/data

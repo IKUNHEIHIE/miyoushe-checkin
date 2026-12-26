@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft,
+  ArrowLeft, Gift,
   RefreshCw,
   ShieldAlert,
   KeyRound,
@@ -917,6 +917,7 @@ export const AccountDetailPage: React.FC = () => {
                 ? `上次查询 ${formatShanghaiDateTime(missions.fetchedAt)}${missions.stale ? ' · 可刷新' : ''}`
                 : '刷新任务可查询官方余额和今日进度。'}
             </p>
+            <Link className="btn btn-secondary btn-sm" to={'/accounts/' + accountId + '/mall'}><Gift size={15} />兑换中心</Link>
             <button
               type="button"
               className="btn btn-primary btn-sm"

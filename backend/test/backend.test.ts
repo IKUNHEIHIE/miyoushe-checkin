@@ -14,6 +14,9 @@ import addFormats from 'ajv-formats';
 import { DatabaseSync } from 'node:sqlite';
 import { MihoyoGames, roleId } from '../src/games.js';
 import { WebQrUpstream } from '../src/qr-login.js';
+import { MallWeb, readGood, type MallSource } from '../src/mall-web.js';
+import { Storage } from '../src/storage.js';
+import { Mall } from '../src/mall.js';
 import { TapTap } from '../src/taptap.js';
 import { discover, readGift, readEvent, readProgress, readVersionGifts, tapForm, tapFailure, type TapBrowser } from '../src/taptap-web.js';
 import type { BoundRole, GameInfo, GameUpstream } from '../src/games.js';
@@ -48,9 +51,9 @@ class FakeUpstream implements Upstream {
 }
 const origin = 'http://localhost:5173';
 const config = (path = ':memory:', key = randomBytes(32)): Config => ({ databasePath: path, key, origins: [origin], secureCookie: false, timeoutMs: 1000, host: '127.0.0.1', port: 3000 });
-async function harness(t: test.TestContext, fake = new FakeUpstream(), cfg = config(), gamesUpstream?: GameUpstream, qrUpstream?: Pick<WebQrUpstream, 'create' | 'poll'>, tapBrowser?: TapBrowser) {
+async function harness(t: test.TestContext, fake = new FakeUpstream(), cfg = config(), gamesUpstream?: GameUpstream, qrUpstream?: Pick<WebQrUpstream, 'create' | 'poll'>, tapBrowser?: TapBrowser, mallSource?: MallSource) {
   const sentMail: unknown[] = [];
-  const ctx = await buildApp(cfg, { upstream: fake, gamesUpstream, qrUpstream, tapBrowser, startWorker: false, mailSender: async (...args) => { sentMail.push(args); } }); t.after(() => ctx.app.close());
+  const ctx = await buildApp(cfg, { upstream: fake, gamesUpstream, qrUpstream, tapBrowser, mallSource, startWorker: false, mailSender: async (...args) => { sentMail.push(args); } }); t.after(() => ctx.app.close());
   const setup = await ctx.app.inject({ method: 'POST', url: '/api/v1/setup', headers: { origin }, payload: { username: 'admin', password: 'synthetic-admin-password' } }); assert.equal(setup.statusCode, 201, setup.body);
   assert.equal(setup.headers['set-cookie'], undefined);
   const login = await ctx.app.inject({ method: 'POST', url: '/api/v1/auth/login', headers: { origin }, payload: { username: 'admin', password: 'synthetic-admin-password' } }); assert.equal(login.statusCode, 200, login.body);
@@ -687,6 +690,205 @@ test('TapTap QR, daily check-in, reward history, rollovers, paused scheduler and
   const detached=(await h.api('DELETE','/taptap')).json().data;
   assert.equal(detached.connected,false);assert.equal(detached.codes.length,2);
   assert.equal(h.store.get('tap','session'),undefined);
+});
+
+test('current inventory outranks replenishment, without promoting future batches to current stock', () => {
+  const next = Math.floor(Date.now() / 1000) + 3600;
+  const raw = { goods_id: 'stock', goods_name: '摩拉', type: 2, price: 1500, total: 3440, next_time: next, next_num: 4000, status: 'online' };
+  const parse = (changes: Record<string, unknown>) => readGood({ ...raw, ...changes }, '原神');
+  const available = parse({});
+  assert.equal(available.stock, 3440);
+  assert.equal(available.at, null);
+  assert.equal(available.nextStock, 4000);
+  assert.equal(available.nextAt, iso(next * 1000));
+  const crystals = parse({ total: '618', next_time: 0, next_num: 0 });
+  assert.equal(crystals.stock, 618);
+  assert.equal(crystals.at, null);
+  const scheduled = parse({ total: 0 });
+  assert.equal(scheduled.stock, 0);
+  assert.equal(scheduled.at, iso(next * 1000));
+  assert.equal(scheduled.nextStock, 4000);
+  const stale = parse({ total: 0, next_time: next - 7200 });
+  assert.equal(stale.at, null);
+  assert.equal(stale.stock, 0);
+  assert.equal(stale.nextStock, null);
+  assert.equal(parse({ total: undefined, next_time: 0 }).stock, null);
+  assert.equal(parse({ total: 0, unlimit: true }).at, null);
+  assert.equal(parse({ status: 'not_in_sell', sale_start_time: String(next + 60) }).at, iso((next + 60) * 1000));
+});
+
+test('public catalog works without automatic exchange, shares only product reads and skips the all group', async t => {
+  const h = await harness(t), a = await h.bind(), b = await h.bind('13900000002');
+  const calls: string[] = [];
+  const directory = new MallWeb(1000, async (url, init) => {
+    const game = new URL(String(url)).searchParams.get('game')!;
+    calls.push(game);
+    assert.equal(init?.method, 'GET');
+    assert.equal(new Headers(init?.headers).has('cookie'), false);
+    return Response.json({ retcode: 0, data: {
+      games: [{ key: 'all', name: '全部商品' }, { key: 'hk4e', name: '原神' }],
+      list: [{ goods_id: 'g1', goods_name: '演示道具', price: 1800, next_time: Math.floor(Date.now() / 1000) + 600, type: 2, total: 0, next_num: 30 }]
+    } });
+  });
+  const mall = new Mall(h.accounts, h.fake, undefined, h.worker.locks, h.notifications, directory);
+  const [first, second] = await Promise.all([mall.refresh(a.id), mall.refresh(b.id)]);
+  assert.deepEqual(calls, ['', 'hk4e']);
+  assert.equal(first.enabled, false);
+  assert.equal(first.goods[0]!.game, '原神');
+  assert.equal(first.goods[0]!.stock, 0);
+  assert.equal(first.goods[0]!.nextStock, 30);
+  assert.equal(second.account, b.nickname);
+  assert.equal(h.fake.reads.length, 0);
+  await assert.rejects(mall.preview(a.id, 'g1'), /未启用自动兑换/);
+  assert.equal(h.store.all('mall_order').length, 0);
+});
+
+test('mall API scopes reservations to accounts and never repeats an ambiguous write', async t => {
+  const raw = { goods_id: 'toy', goods_name: '演示徽章', price: 500, type: 1, total: 10, next_num: 0, next_time: 0, end: Math.floor(Date.now() / 1000) + 86400 };
+  let writes = 0, sold = false, outcome = 'success', hasAddress = false;
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const ok = (data: unknown) => Response.json({ retcode: 0, message: 'OK', data });
+    if (url.pathname.endsWith('/goods/list')) return ok({ games: [{ key: 'hk4e', name: '原神' }], list: [raw] });
+    if (url.pathname.endsWith('/goods/detail')) return ok({ ...raw, total: sold ? 0 : raw.total, next_num: sold ? 10 : 0, next_time: sold ? Math.floor(Date.now() / 1000) + 3600 : 0 });
+    if (url.pathname.endsWith('/address/list')) return ok({ list: !hasAddress ? [] : [{ id: 'private-id', connect_name: '收货人', connect_mobile: '13900000001', city_name: '示例市', addr_ext: 'private-street' }] });
+    if (url.pathname.endsWith('/goods/exchange')) {
+      writes++;
+      assert.deepEqual(JSON.parse(String(init?.body)), { app_id: 1, point_sn: 'myb', goods_id: 'toy', exchange_num: 1, address_id: 'private-id' });
+      if (outcome === 'timeout') throw Error('lost response');
+      if (outcome === 'sold') { sold = true; return Response.json({ retcode: 123, message: '已售罄' }); }
+      return ok({ order_id: 'example' });
+    }
+    throw Error('unexpected request');
+  };
+  const source = new MallWeb(1000, transport);
+  const h = await harness(t, new FakeUpstream(), config(), undefined, undefined, undefined, source);
+  const a = await h.bind(), b = await h.bind('13900000002');
+  const path = '/accounts/' + a.id + '/mall';
+  assert.equal((await h.api('POST', path + '/refresh')).json().data.goods.length, 1);
+  const empty = (await h.api('POST', path + '/preview', { goodsId: 'toy' })).json().data;
+  assert.deepEqual(empty.targets, []);
+  assert.equal(empty.good.kind, 'address');
+  const submit = (quote: string, targetId: string) => h.api('POST', path + '/orders', { goodsId: 'toy', quote, targetId, repeat: false });
+  assert.equal((await submit(empty.quote, 'forged')).statusCode, 422);
+  hasAddress = true;
+  h.fake.balances.set(a.uid, 20);
+  const poor = (await h.api('POST', path + '/preview', { goodsId: 'toy' })).json().data;
+  assert.equal((await submit(poor.quote, poor.targets[0].id)).statusCode, 422);
+  h.fake.balances.set(a.uid, 1000);
+  assert.equal(h.mall.panel(a.id).orders.length, 0);
+  async function reserve() {
+    const quote = await h.api('POST', path + '/preview', { goodsId: 'toy' });
+    assert.equal(quote.statusCode, 200, quote.body);
+    assert.doesNotMatch(quote.body, /private-|13900000001/);
+    const { targets, quote: key } = quote.json().data;
+    const input = { goodsId: 'toy', quote: key, targetId: targets[0].id, repeat: true };
+    const order = await h.api('POST', path + '/orders', input);
+    assert.equal(order.statusCode, 200, order.body);
+    assert.equal((await h.api('POST', path + '/orders', input)).statusCode, 422);
+    return order.json().data as Api['MallOrder'];
+  }
+  const first = await reserve();
+  assert.equal((await h.api('DELETE', '/accounts/' + b.id + '/mall/orders/' + first.id)).statusCode, 404);
+  assert.equal((await h.api('DELETE', path + '/orders/' + first.id)).json().data.state, 'canceled');
+  await h.mall.tick(); assert.equal(writes, 0);
+  await reserve(); raw.price++; await h.mall.tick(); raw.price--;
+  assert.equal(writes, 0);
+  assert.match(h.mall.panel(a.id).orders[0]!.message, /价格/);
+  const next = await reserve(); outcome = 'sold'; await h.mall.tick();
+  assert.equal(writes, 1);
+  assert.equal(h.mall.panel(a.id).orders[0]!.state, 'waiting');
+  assert.ok(Date.parse(h.mall.panel(a.id).orders[0]!.good.at!) > Date.now());
+  h.mall.cancel(a.id, next.id); sold = false;
+  const lost = await reserve(); outcome = 'timeout';
+  await Promise.all([h.mall.tick(), h.mall.tick()]); await h.mall.tick();
+  assert.equal(writes, 2);
+  assert.equal((await h.api('GET', path)).json().data.orders[0].state, 'unknown');
+  h.store.put('mall_order', lost.id, { ...lost, state: 'submitting' });
+  const recovered = new Mall(h.accounts, h.fake, source, h.worker.locks, h.notifications);
+  await recovered.tick();
+  assert.equal(recovered.panel(a.id).orders[0]!.state, 'unknown');
+  assert.equal((await h.api('PATCH', path + '/orders/' + lost.id, { redeemed: true })).json().data.state, 'succeeded');
+  assert.equal(writes, 2);
+  assert.equal(h.mall.panel(b.id).orders.length, 0);
+});
+
+test('mall checks roles, balance and pause before submitting exactly one item', async t => {
+  let writes = 0;
+  const source = new MallWeb(1000, async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    const raw = { goods_id: 'g', name: '测试道具', type: 2, game_biz: 'hk4e_cn', total: 12, next_time: Math.floor(Date.now() / 1000) + 3600, next_num: 100, price: 500 };
+    const ok = (data: unknown) => Response.json({ retcode: 0, message: 'OK', data });
+    if (path.endsWith('/goods/list')) return ok({ list: [raw] });
+    if (path.endsWith('/goods/detail')) return ok(raw);
+    if (path.endsWith('/getUserGameRolesByCookie')) return ok({ list: [{ game_biz: 'hk4e_cn', game_uid: '321', region: 'test', nickname: '演示' }] });
+    if (path.endsWith('/goods/exchange')) {
+      writes++;
+      assert.equal(JSON.parse(String(init?.body)).uid, '321');
+      return ok({ success: true });
+    }
+    throw Error(path);
+  });
+  const h = await harness(t, new FakeUpstream(), config(), undefined, undefined, undefined, source);
+  const a = await h.bind();
+  await h.mall.refresh(a.id);
+  async function add() {
+    const p = await h.mall.preview(a.id, 'g');
+    assert.equal(p.good.at, null);
+    assert.equal(p.good.stock, 12);
+    h.mall.reserve(a.id, { goodsId: 'g', quote: p.quote, targetId: p.targets[0]!.id, repeat: false });
+  }
+  await add(); h.fake.balances.set(a.uid, 1);
+  await h.mall.tick(); assert.equal(writes, 0);
+  h.fake.balances.set(a.uid, 1000);
+  await add();
+  const original = h.accounts.settings.bind(h.accounts);
+  h.accounts.settings = () => ({ ...original(), pauseScheduler: true });
+  await h.mall.tick(); assert.equal(writes, 0);
+  h.accounts.settings = original;
+  await h.mall.tick(); await h.mall.tick();
+  assert.equal(writes, 1);
+  assert.equal(h.mall.panel(a.id).orders[0]!.state, 'succeeded');
+});
+
+test('scheduled exchange survives restart, can be canceled during checks, and never submits early', async t => {
+  const good: Api['MallGood'] = { id: 'badge', price: 1, name: '示例头像', at: null, game: '米游社',
+    stock: 0, nextStock: 3, unlimited: false, image: null, kind: 'account', end: null };
+  const submitted: number[] = [];
+  const target = { id: 'account', label: '当前账号' };
+  const source: MallSource = {
+    catalog: async () => [good],
+    detail: async () => ({ good: { ...good }, biz: '', limited: false }),
+    destinations: async () => [{ target, fields: {} }],
+    submit: async () => { submitted.push(Date.now()); return 'succeeded'; }
+  };
+  const h = await harness(t, new FakeUpstream(), config(), undefined, undefined, undefined, source);
+  const account = await h.bind();
+  await h.mall.refresh(account.id);
+  async function schedule() {
+    good.at = iso(Date.now() + 300);
+    const p = await h.mall.preview(account.id, good.id);
+    return h.mall.reserve(account.id, { goodsId: good.id, targetId: target.id, quote: p.quote, repeat: false });
+  }
+  const cancel = await schedule(), work = h.mall.tick();
+  h.mall.cancel(account.id, cancel.id);
+  await work;
+  assert.equal(submitted.length, 0);
+  const scheduled = await schedule();
+  const restart = new Mall(h.accounts, h.fake, source, h.worker.locks, h.notifications);
+  await Promise.all([restart.tick(), restart.tick()]);
+  assert.equal(submitted.length, 1);
+  assert.ok(submitted[0]! >= Date.parse(scheduled.good.at!));
+  assert.equal(restart.panel(account.id).orders[0]!.state, 'succeeded');
+});
+
+test('same-millisecond records keep insertion order for reservations and history', t => {
+  const store = new Storage(config());
+  t.after(() => store.close());
+  const at = iso();
+  store.put('mall_order', 'z', { id: 'first' }, at);
+  store.put('mall_order', 'a', { id: 'second' }, at);
+  assert.deepEqual(store.all('mall_order'), [{ id: 'second' }, { id: 'first' }]);
 });
 
 test('all contract operations have been exercised with schema-valid HTTP responses', () => {

@@ -910,6 +910,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/accounts/{accountId}/mall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取兑换快照和预约 */
+        get: operations["getMall"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/mall/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 同步兑换中心与余额 */
+        post: operations["refreshMall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/mall/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 核对商品、余额与接收目标 */
+        post: operations["previewMall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/mall/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 预约单件商品 */
+        post: operations["reserveMall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/accounts/{accountId}/mall/orders/{orderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 取消尚未提交的预约 */
+        delete: operations["cancelMall"];
+        options?: never;
+        head?: never;
+        /** 人工核对不确定的兑换结果，不发起兑换 */
+        patch: operations["resolveMall"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1676,6 +1762,97 @@ export interface components {
             data: components["schemas"]["TapRecordPage"];
             /** Format: uuid */
             requestId: string;
+        };
+        MallGood: {
+            id: string;
+            name: string;
+            game: string;
+            image: string | null;
+            price: number;
+            /**
+             * Format: date-time
+             * @description 需要等待的开抢时间。已有现货时为空，不受下一次补货时间影响。
+             */
+            at: string | null;
+            /** Format: date-time */
+            end: string | null;
+            /** @description 当前批次剩余库存。不限量或库存未知时为空。 */
+            stock: number | null;
+            unlimited: boolean;
+            /** @enum {string} */
+            kind: "role" | "address" | "account" | "unsupported";
+            /** @description 下一批预计投放量，不能当作现货。 */
+            nextStock?: number | null;
+            /**
+             * Format: date-time
+             * @description 已公布的后续补货时间，可能与现货同时存在。
+             */
+            nextAt?: string | null;
+        };
+        MallTarget: {
+            id: string;
+            label: string;
+        };
+        MallPreview: {
+            good: components["schemas"]["MallGood"];
+            targets: components["schemas"]["MallTarget"][];
+            balance: number;
+            quote: string;
+        };
+        MallOrder: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            accountId: string;
+            good: components["schemas"]["MallGood"];
+            target: components["schemas"]["MallTarget"];
+            repeat: boolean;
+            /** @enum {string} */
+            state: "waiting" | "submitting" | "succeeded" | "failed" | "unknown" | "canceled";
+            message: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        MallPanel: {
+            account: string;
+            enabled: boolean;
+            paused: boolean;
+            /** Format: date-time */
+            serverTime: string;
+            balance: number | null;
+            /** Format: date-time */
+            fetchedAt: string | null;
+            goods: components["schemas"]["MallGood"][];
+            orders: components["schemas"]["MallOrder"][];
+        };
+        MallSelection: {
+            goodsId: string;
+        };
+        MallReservation: {
+            goodsId: string;
+            quote: string;
+            targetId: string;
+            repeat: boolean;
+        };
+        MallPanelResponse: {
+            data: components["schemas"]["MallPanel"];
+            /** Format: uuid */
+            requestId: string;
+        };
+        MallPreviewResponse: {
+            data: components["schemas"]["MallPreview"];
+            /** Format: uuid */
+            requestId: string;
+        };
+        MallOrderResponse: {
+            data: components["schemas"]["MallOrder"];
+            /** Format: uuid */
+            requestId: string;
+        };
+        MallResolution: {
+            redeemed: boolean;
         };
     };
     responses: never;
@@ -3535,6 +3712,239 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TapRecordPageResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getMall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MallPanelResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    refreshMall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+            };
+            path: {
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MallPanelResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    previewMall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+            };
+            path: {
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MallSelection"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MallPreviewResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reserveMall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+                /** @description 同一次用户意图的网络重试复用，24小时内同 key 不同 body 返回409；新验证码/新验证结果使用新 key。 */
+                "Idempotency-Key": components["parameters"]["Idempotency"];
+            };
+            path: {
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MallReservation"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MallOrderResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancelMall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+                /** @description 同一次用户意图的网络重试复用，24小时内同 key 不同 body 返回409；新验证码/新验证结果使用新 key。 */
+                "Idempotency-Key": components["parameters"]["Idempotency"];
+            };
+            path: {
+                accountId: string;
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MallOrderResponse"];
+                };
+            };
+            /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */
+            default: {
+                headers: {
+                    /** @description 429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resolveMall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 取自管理员登录或 GET /auth/session；与当前 Cookie 会话绑定。 */
+                "X-CSRF-Token": components["parameters"]["Csrf"];
+                /** @description 同一次用户意图的网络重试复用，24小时内同 key 不同 body 返回409；新验证码/新验证结果使用新 key。 */
+                "Idempotency-Key": components["parameters"]["Idempotency"];
+            };
+            path: {
+                accountId: string;
+                orderId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MallResolution"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MallOrderResponse"];
                 };
             };
             /** @description 错误；HTTP 与 error.code 对照见前端交接说明。 */

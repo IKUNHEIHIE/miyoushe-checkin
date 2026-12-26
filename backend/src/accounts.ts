@@ -44,7 +44,7 @@ export class Accounts {
   busy(accountId: string, except?: string) {
     const a = this.get(accountId); return (a.activeRunId !== null && a.activeRunId !== except) || (a.activeCredentialOperationId !== null && a.activeCredentialOperationId !== except);
   }
-  requireIdle(accountId: string) { if (this.busy(accountId)) throw new Fault(409, 'ACCOUNT_BUSY', '此账号有尚未结束的操作'); }
+  requireIdle(accountId: string) { if (this.busy(accountId) || this.store.all<Api['MallOrder']>('mall_order').some(o => o.accountId === accountId && o.state === 'submitting')) throw new Fault(409, 'ACCOUNT_BUSY', '此账号有尚未结束的操作'); }
   validatePreferences(communityIds: number[], taskKinds: Api['TaskKind'][]) {
     const hasCommunityTasks = taskKinds.some(k => k !== 'game_sign');
     if ((hasCommunityTasks && (!communityIds.length || communityIds.some(c => !capabilities.communities.some(x => x.id === c && x.executable)))) || taskKinds.some(k => !capabilities.tasks.some(x => x.kind === k && x.executable))) throw new Fault(422, 'CAPABILITY_UNAVAILABLE', '所选社区或任务尚未开放执行');
@@ -132,7 +132,16 @@ export class Accounts {
     return this.store.tx(() => { const a = this.get(accountId); if (a.version !== input.version) throw new Fault(409, 'VERSION_CONFLICT', '配置已更新，请刷新后重试'); this.requireIdle(accountId); this.validatePreferences(input.communityIds ?? a.communityIds, input.taskKinds ?? a.taskKinds); Object.assign(a, input, { version: a.version + 1 }); this.saveView(a); return this.get(accountId); });
   }
   delete(accountId: string) {
-    this.store.tx(() => { this.requireIdle(accountId); this.store.db.prepare('DELETE FROM accounts WHERE id=?').run(accountId); this.store.remove('schedule', accountId); this.store.remove('missions', accountId); this.store.remove('game_roles', accountId); for (const o of this.store.all<Api['CredentialOperation']>('credential_operation')) if (o.accountId === accountId) this.store.remove('credential_operation', o.id); this.store.db.prepare('DELETE FROM daily_claims WHERE account_id=?').run(accountId); });
+    this.store.tx(() => {
+      this.requireIdle(accountId);
+      this.store.db.prepare('DELETE FROM accounts WHERE id=?').run(accountId);
+      this.store.remove('schedule', accountId);
+      this.store.remove('missions', accountId);
+      this.store.remove('game_roles', accountId);
+      for (const o of this.store.all<Api['MallOrder']>('mall_order')) if (o.accountId === accountId) this.store.remove('mall_order', o.id);
+      for (const o of this.store.all<Api['CredentialOperation']>('credential_operation')) if (o.accountId === accountId) this.store.remove('credential_operation', o.id);
+      this.store.db.prepare('DELETE FROM daily_claims WHERE account_id=?').run(accountId);
+    });
   }
   snapshot(accountId: string): Api['MissionSnapshot'] {
     this.row(accountId);

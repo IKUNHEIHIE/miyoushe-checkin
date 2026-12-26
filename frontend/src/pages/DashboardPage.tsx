@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CalendarCheck, Plus, RefreshCw, ChevronRight, Settings2,
-  Clock3, Gamepad2, Coins, CircleCheck, CircleAlert, UserRound, History
+  Clock3, Gamepad2, Coins, Gift, CircleCheck, CircleAlert, UserRound, History
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
 import { useApp } from '../context/AppContext';
@@ -218,12 +218,15 @@ function SignInCard({ account, paused, refresh }: { account: Account; paused: bo
           )}
         </section>
         <section className="task-panel">
+          <div className="mall-access">
           <Link className="task-title" to={`${detailsUrl}#myb`}>
             <span className="task-icon coins"><Coins size={20} /></span>
             米游币打卡
             <span className={`task-result ${verification ? 'text-amber' : coinDone ? 'text-jade' : ''}`}>{loaded ? coinStatus : '…'}</span>
             <ChevronRight size={16} />
           </Link>
+          <Link className="btn btn-secondary btn-sm" to={detailsUrl + '/mall'}><Gift size={15} />兑换中心</Link>
+          </div>
           {verification && account.enabled && !needsLogin ? (
             <div className="coin-action" role="status">
               <span>{verification === 'pending' ? '请完成人机验证，继续社区签到。' : '今天还可以重新验证，补签米游币。'}</span>

@@ -13,6 +13,7 @@ import { AccountDetailPage } from './pages/AccountDetailPage';
 import { RunsPage } from './pages/RunsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { usePlatform } from './components/Platform';
+import { MallPage } from './pages/MallPage';
 import { TapRecords } from './pages/TapRecords';
 import { TapPage } from './pages/TapPage';
 
@@ -98,6 +99,7 @@ const AppRoutes: React.FC = () => {
         <Route element={<Layout />}>
           <Route path="/" element={tap ? <TapPage key="home" /> : <DashboardPage />} />
           <Route path="/accounts" element={tap ? <TapPage key="accounts" manage /> : <AccountsPage />} />
+          <Route path="/accounts/:accountId/mall" element={<MallPage />} />
           <Route path="/accounts/:accountId" element={<AccountDetailPage />} />
           <Route path="/runs" element={tap ? <TapRecords /> : <RunsPage />} />
           <Route path="/taptap" element={<Navigate to="/?platform=taptap" replace />} />

@@ -181,3 +181,14 @@ SMTP 密码是只写字段。GET 只返回 smtpPasswordConfigured；不能把“
 前端交付应包含：页面实现、集中 API client、类型与状态映射、用户手动验证组件、基础交互测试、环境变量示例（无秘密）。直接使用真实后端联调，不再提供运行模式开关。不要把真实手机号、验证码、Cookie、SMTP 密码放进仓库。
 
 优先开发顺序：页面壳与管理员登录 → 账号与短信流程 → 人工验证 → 账号详情/计划 → 执行记录 → 设置/通知。后端尚未完成时，真实请求失败应显示连接状态，不要自动退回模拟成功。
+
+## 兑换中心
+
+页面 `/accounts/:accountId/mall` 使用当前账号。接口以 `/api/v1/accounts/{accountId}/mall` 为前缀。所有写操作需要 CSRF，创建、取消和人工核对还需要独立幂等键。
+
+- GET 根路径只读取本地快照和预约。POST `/refresh` 按需更新公开目录，不执行兑换。enabled 只表示是否开放自动兑换，关闭时仍展示商品和已有的余额快照。商品缓存 30 秒，显示时使用服务器时间校准倒计时。
+- stock 表示当前余量，unlimited 表示不限量。nextAt 和 nextStock 是下一批补货时间与数量。at 只在需要等待开抢时有值，订单里的 at 仍表示用户确认的执行时间。倒计时结束后重新查询，不能把下批投放量直接当作现货。
+- POST `/preview` 接收 goodsId，重新检查商品并返回两分钟有效的确认标识及可选接收目标。后一次预览替换前一次。实物商品没有收货地址时返回空 targets，允许进入官方地址管理页。地址保存后重新预览，余额不足或没有有效目标均不可提交。完整地址、手机号和上游地址 ID 不回传。
+- POST `/orders` 只接受 goodsId、quote、targetId、repeat。价格、目标、时间由服务端确认。已开始的场次确认后立即进入队列。
+- DELETE `/orders/{orderId}` 仅取消等待中的预约。PATCH 同一路径仅允许对 unknown 状态人工核对，redeemed 表示从官方记录确认的结果。两者均不发起上游兑换。
+- 结果为 waiting、submitting、succeeded、failed、unknown 或 canceled。具体字段见 openapi.json。

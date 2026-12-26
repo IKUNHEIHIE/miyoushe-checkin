@@ -659,3 +659,58 @@ export interface TapPanel {
 export interface TapLogin {
   id: string; image: string | null; expiresAt: string; state: 'waiting' | 'connected' | 'expired';
 }
+
+export interface MallGood {
+  id: string;
+  name: string;
+  game: string;
+  image: string | null;
+  price: number;
+  at: string | null;
+  end: string | null;
+  stock: number | null;
+  nextStock?: number | null;
+  nextAt?: string | null;
+  unlimited: boolean;
+  kind: "role" | "address" | "account" | "unsupported";
+}
+export interface MallTarget {
+  id: string;
+  label: string;
+}
+export interface MallPreview {
+  good: MallGood;
+  targets: MallTarget[];
+  balance: number;
+  quote: string;
+}
+export interface MallOrder {
+  id: string;
+  accountId: string;
+  good: MallGood;
+  target: MallTarget;
+  repeat: boolean;
+  state: "waiting" | "submitting" | "succeeded" | "failed" | "unknown" | "canceled";
+  message: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface MallPanel {
+  account: string;
+  enabled: boolean;
+  paused: boolean;
+  serverTime: string;
+  balance: number | null;
+  fetchedAt: string | null;
+  goods: MallGood[];
+  orders: MallOrder[];
+}
+export interface MallSelection {
+  goodsId: string;
+}
+export interface MallReservation {
+  goodsId: string;
+  quote: string;
+  targetId: string;
+  repeat: boolean;
+}

@@ -2837,6 +2837,382 @@
           }
         ]
       }
+    },
+    "/accounts/{accountId}/mall": {
+      "get": {
+        "tags": [
+          "Mall"
+        ],
+        "operationId": "getMall",
+        "summary": "读取兑换快照和预约",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MallPanelResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/accounts/{accountId}/mall/refresh": {
+      "post": {
+        "tags": [
+          "Mall"
+        ],
+        "operationId": "refreshMall",
+        "summary": "同步兑换中心与余额",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MallPanelResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/accounts/{accountId}/mall/preview": {
+      "post": {
+        "tags": [
+          "Mall"
+        ],
+        "operationId": "previewMall",
+        "summary": "核对商品、余额与接收目标",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MallSelection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MallPreviewResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/accounts/{accountId}/mall/orders": {
+      "post": {
+        "tags": [
+          "Mall"
+        ],
+        "operationId": "reserveMall",
+        "summary": "预约单件商品",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MallReservation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MallOrderResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/accounts/{accountId}/mall/orders/{orderId}": {
+      "delete": {
+        "tags": [
+          "Mall"
+        ],
+        "operationId": "cancelMall",
+        "summary": "取消尚未提交的预约",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MallOrderResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Mall"
+        ],
+        "operationId": "resolveMall",
+        "summary": "人工核对不确定的兑换结果，不发起兑换",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MallOrderResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误；HTTP 与 error.code 对照见前端交接说明。",
+            "headers": {
+              "Retry-After": {
+                "description": "429 时返回秒数；以此和 details.retryAfterSeconds 中更长者为准。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MallResolution"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6003,6 +6379,354 @@
         "required": [
           "data",
           "requestId"
+        ]
+      },
+      "MallGood": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "game": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "image": {
+            "type": "string",
+            "nullable": true
+          },
+          "price": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "需要等待的开抢时间。已有现货时为空，不受下一次补货时间影响。"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "stock": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "当前批次剩余库存。不限量或库存未知时为空。"
+          },
+          "unlimited": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "role",
+              "address",
+              "account",
+              "unsupported"
+            ]
+          },
+          "nextStock": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "下一批预计投放量，不能当作现货。"
+          },
+          "nextAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "已公布的后续补货时间，可能与现货同时存在。"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "game",
+          "image",
+          "price",
+          "at",
+          "end",
+          "stock",
+          "unlimited",
+          "kind"
+        ]
+      },
+      "MallTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ]
+      },
+      "MallPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "good": {
+            "$ref": "#/components/schemas/MallGood"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MallTarget"
+            }
+          },
+          "balance": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "good",
+          "targets",
+          "balance",
+          "quote"
+        ]
+      },
+      "MallOrder": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "good": {
+            "$ref": "#/components/schemas/MallGood"
+          },
+          "target": {
+            "$ref": "#/components/schemas/MallTarget"
+          },
+          "repeat": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "submitting",
+              "succeeded",
+              "failed",
+              "unknown",
+              "canceled"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "good",
+          "target",
+          "repeat",
+          "state",
+          "message",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "MallPanel": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "serverTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "balance": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "fetchedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "goods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MallGood"
+            }
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MallOrder"
+            }
+          }
+        },
+        "required": [
+          "account",
+          "enabled",
+          "paused",
+          "serverTime",
+          "balance",
+          "fetchedAt",
+          "goods",
+          "orders"
+        ]
+      },
+      "MallSelection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "goodsId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "goodsId"
+        ]
+      },
+      "MallReservation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "goodsId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "repeat": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "goodsId",
+          "quote",
+          "targetId",
+          "repeat"
+        ]
+      },
+      "MallPanelResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MallPanel"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ]
+      },
+      "MallPreviewResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MallPreview"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ]
+      },
+      "MallOrderResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MallOrder"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "data",
+          "requestId"
+        ]
+      },
+      "MallResolution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "redeemed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "redeemed"
         ]
       }
     }
